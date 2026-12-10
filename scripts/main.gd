@@ -14,7 +14,8 @@ var day_label: Label
 var clock_label: Label
 var money_label: Label
 var phase_label: Label
-var speed_button: Button
+var speed_buttons: Array[Button] = []
+const SPEEDS := [["ゆっくり", 0.5], ["ふつう", 1.0], ["はやい", 2.0], ["最速", 4.0]]
 var log_box: RichTextLabel
 var panel: BoxContainer
 var hint_label: Label
@@ -147,11 +148,6 @@ func _build_ui() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(spacer)
-	speed_button = Button.new()
-	speed_button.text = "速度 ×1"
-	speed_button.tooltip_text = "戦闘や演出の速さを切り替える"
-	speed_button.pressed.connect(_on_speed)
-	top.add_child(speed_button)
 	var help := Button.new()
 	help.text = "？ あそびかた"
 	help.pressed.connect(func(): title.show_howto(false, true))
@@ -211,7 +207,27 @@ func _build_ui() -> void:
 	ticker.scroll_active = false
 	ticker.custom_minimum_size = Vector2(0, 52)
 	ticker.add_theme_font_size_override("normal_font_size", 18)
-	tick_bg.add_child(ticker)
+	ticker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var tick_row := HBoxContainer.new()
+	tick_row.add_theme_constant_override("separation", 6)
+	tick_bg.add_child(tick_row)
+	tick_row.add_child(ticker)
+	# 戦闘の速さ（いつでも切り替えられる）
+	var sp_label := Label.new()
+	sp_label.text = "戦闘の速さ"
+	sp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	sp_label.add_theme_color_override("font_color", Color(0.75, 0.75, 0.8))
+	tick_row.add_child(sp_label)
+	for opt in SPEEDS:
+		var b := Button.new()
+		b.text = opt[0]
+		b.toggle_mode = true
+		b.custom_minimum_size = Vector2(64, 40)
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.pressed.connect(_set_speed.bind(float(opt[1])))
+		tick_row.add_child(b)
+		speed_buttons.append(b)
+	_set_speed(speed)
 
 	var bar_bg := PanelContainer.new()
 	var bsb := StyleBoxFlat.new()
@@ -466,9 +482,10 @@ func _clear_panel() -> void:
 	_use(hunt_panel)
 
 
-func _on_speed() -> void:
-	speed = {1.0: 2.0, 2.0: 4.0, 4.0: 1.0}[speed]
-	speed_button.text = "速度 ×%d" % int(speed)
+func _set_speed(v: float) -> void:
+	speed = v
+	for i in SPEEDS.size():
+		speed_buttons[i].button_pressed = is_equal_approx(float(SPEEDS[i][1]), v)
 
 
 func _wait(t: float) -> void:
@@ -885,8 +902,9 @@ func _on_depart() -> void:
 # ============================================================
 func _panel_dungeon() -> void:
 	if game.pending_trap:
-		_button("▶ 解除する（+%d分）" % P.TRAP_DISARM_MIN, _on_trap.bind(true))
-		_button("▶ 強行する（全員%dダメージ）" % P.TRAP_DAMAGE, _on_trap.bind(false))
+		_button("▶ 解除する（+%d分）" % game.trap_disarm_min(), _on_trap.bind(true))
+		_button("▶ 強行する（全員%dダメージ%s）" % [game.trap_damage(),
+			"・あと回復+%d" % P.TRAP_HEAL_PRIEST if game.has_class("priest") else ""], _on_trap.bind(false))
 		return
 	var chance := int(P.LEFT_BEHIND_PER_AREA * game.area * 100)
 	if game.area > 0:
@@ -903,7 +921,7 @@ func _panel_dungeon() -> void:
 func _on_trap(disarm: bool) -> void:
 	game.resolve_trap(disarm)
 	if not disarm:
-		stage.popup("-%d" % P.TRAP_DAMAGE, stage.party_anchor(), Color(1, 0.4, 0.4))
+		stage.popup("-%d" % game.trap_damage(), stage.party_anchor(), Color(1, 0.4, 0.4))
 		stage.shake = 6.0
 	await _after_battle_result(game.after_battle())
 
@@ -926,6 +944,11 @@ func _on_advance(path_index: int = 0) -> void:
 			stage.popup("回復", stage.party_anchor(), Color(0.5, 1, 0.5))
 		"trap_choice":
 			stage.popup("罠！", stage.party_anchor(), Color(1, 0.4, 0.4))
+	if r.has("cursed"):
+		stage.popup("呪い！", stage.party_anchor() + Vector2(0, -80), Color(0.8, 0.5, 1))
+		stage.shake = 5.0
+	if r.has("sniped"):
+		stage.popup("先制！", stage.enemy_anchor(), Color(0.5, 0.8, 1))
 	if r.has("money"):
 		stage.popup("+%dG" % int(r.money), stage.party_anchor() + Vector2(0, -40), Color(1, 0.9, 0.3))
 	await _wait(0.5)

@@ -330,6 +330,7 @@ func _make_path(kind: String) -> Dictionary:
 			p.money = P.ELITE_MONEY
 		"treasure":
 			p.money = rng.randi_range(25, 45)
+			p.cursed = rng.randf() < P.CURSE_CHANCE
 			var keys: Array = P.ENEMIES.keys()
 			for i in rng.randi_range(1, 2):
 				p.enemies.append(_enemy(keys[rng.randi_range(0, keys.size() - 1)]))
@@ -362,7 +363,7 @@ func path_text(p: Dictionary) -> String:
 		"elite":
 			return "強敵の群れ +%dG（%s）" % [p.money, enemy_names(p.enemies)]
 		"treasure":
-			return "宝箱 %dG（見張り：%s）" % [p.money, enemy_names(p.enemies)]
+			return "%s %dG（見張り：%s）" % ["呪いの宝箱" if p.get("cursed", false) else "宝箱", p.money, enemy_names(p.enemies)]
 		"quiet":
 			return "回り道（戦闘なし・+%d分）" % p.extra
 		"rest":
@@ -370,6 +371,44 @@ func path_text(p: Dictionary) -> String:
 		"trap":
 			return "近道（移動%d分・罠あり）" % P.TRAP_MOVE_MIN
 	return "?"
+
+
+func has_class(c: String) -> bool:
+	for u in alive_party():
+		if u.cls == c:
+			return true
+	return false
+
+
+func trap_disarm_min() -> int:
+	return P.TRAP_DISARM_SHOOTER_MIN if has_class("shooter") else P.TRAP_DISARM_MIN
+
+
+func trap_damage() -> int:
+	return P.TRAP_DAMAGE_ATTACKER if has_class("attacker") else P.TRAP_DAMAGE
+
+
+## 道ごとのクラス判定。[[文字, 効くか]]（効く＝今の仲間にそのクラスがいる）
+func path_notes(p: Dictionary) -> Array:
+	var n: Array = []
+	match p.kind:
+		"treasure":
+			n.append(["シューター：見張りを1体先に倒す", has_class("shooter")])
+			n.append(["アタッカー：箱をこじ開けて+%dG" % P.PRY_MONEY, has_class("attacker")])
+			if p.get("cursed", false):
+				if has_class("priest"):
+					n.append(["プリースト：呪いを祓って+%dG" % P.CURSE_PURIFY_MONEY, true])
+				else:
+					n.append(["プリースト不在：呪いで全員-%d" % P.CURSE_DAMAGE, false])
+		"trap":
+			n.append(["シューター：解除が%d分で済む" % P.TRAP_DISARM_SHOOTER_MIN, has_class("shooter")])
+			n.append(["アタッカー：強行のダメージ%d→%d" % [P.TRAP_DAMAGE, P.TRAP_DAMAGE_ATTACKER], has_class("attacker")])
+			n.append(["プリースト：強行のあと全員+%d回復" % P.TRAP_HEAL_PRIEST, has_class("priest")])
+		"elite":
+			n.append(["勝てば上乗せ+%dG・経験値も多い" % p.money, true])
+		"rest":
+			n.append(["生きている仲間のHPが%d%%回復" % int(P.REST_HEAL * 100), true])
+	return n
 
 
 ## 1エリア進む。path_index は get_paths() の番号。結果 {event, ...}
@@ -414,6 +453,7 @@ func advance(path_index: int = 0) -> Dictionary:
 				say(head + "強敵の群れだ！（%s）稼ぎ%dゴールド" % [enemy_names(enemies), p.money])
 			else:
 				say(head + "宝箱で%dゴールド！見張りが来る（%s）" % [p.money, enemy_names(enemies)])
+				_treasure_checks(p, res)
 		"rest":
 			minutes += int(p.extra)
 			for u in alive_party():
@@ -430,18 +470,49 @@ func advance(path_index: int = 0) -> Dictionary:
 	return res
 
 
+func _treasure_checks(p: Dictionary, res: Dictionary) -> void:
+	if has_class("attacker"):
+		money += P.PRY_MONEY
+		res["money"] = int(res.get("money", 0)) + P.PRY_MONEY
+		say("アタッカーが箱をこじ開けた。+%dG" % P.PRY_MONEY)
+	if p.get("cursed", false):
+		if has_class("priest"):
+			money += P.CURSE_PURIFY_MONEY
+			res["money"] = int(res.get("money", 0)) + P.CURSE_PURIFY_MONEY
+			say("プリーストが呪いを祓った。+%dG" % P.CURSE_PURIFY_MONEY)
+		else:
+			for u in alive_party():
+				u.hp -= P.CURSE_DAMAGE
+				if u.hp <= 0:
+					_kill(u)
+			res["cursed"] = true
+			say("宝箱の呪い！全員に%dダメージ。" % P.CURSE_DAMAGE)
+	if has_class("shooter") and enemies.size() > 0 and not alive_party().is_empty():
+		var e: Dictionary = enemies[0]
+		say("シューターが見張りの%sを先に撃ち倒した。" % e.name)
+		e.hp = 0
+		_on_enemy_killed(e)
+		res["sniped"] = e.name
+
+
 ## 罠の選択。disarm=true なら時間を使って解除、false なら全員がダメージ。
 func resolve_trap(disarm: bool) -> void:
 	pending_trap = false
 	if disarm:
-		minutes += P.TRAP_DISARM_MIN
-		say("罠を解除した（+%d分）。" % P.TRAP_DISARM_MIN)
+		var m := trap_disarm_min()
+		minutes += m
+		say("罠を解除した（+%d分）%s" % [m, "。シューターが仕掛けを見抜いた。" if has_class("shooter") else "。"])
 		return
+	var d := trap_damage()
 	for u in alive_party():
-		u.hp -= P.TRAP_DAMAGE
+		u.hp -= d
 		if u.hp <= 0:
 			_kill(u)
-	say("強行突破！全員に%dダメージ。" % P.TRAP_DAMAGE)
+	say("強行突破！全員に%dダメージ%s" % [d, "（アタッカーが盾になった）" if has_class("attacker") else "。"])
+	if has_class("priest"):
+		for u in alive_party():
+			u.hp = mini(u.max_hp, u.hp + P.TRAP_HEAL_PRIEST)
+		say("プリーストが全員を%d回復した。" % P.TRAP_HEAL_PRIEST)
 
 
 func _enemy(t: String) -> Dictionary:

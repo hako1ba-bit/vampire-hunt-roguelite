@@ -142,10 +142,7 @@ func _draw_day(font: Font, off: Vector2) -> void:
 			else:
 				# 分かれ道：上が左の道、下が右の道
 				for k in ps.size():
-					var py := CEIL_Y + 62 + k * 34
-					var pc := Color(1, 0.6, 0.5) if ps[k].kind in ["battle", "treasure", "elite"] else Color(0.6, 0.9, 1)
-					draw_string(font, Vector2(x0 + 16, py), "%s %s" % [["左の道", "右の道"][k], game.path_text(ps[k])],
-						HORIZONTAL_ALIGNMENT_LEFT, aw - 24, 16, pc)
+					_draw_path(font, ps[k], ["左の道", "右の道"][k], Vector2(x0 + 12, CEIL_Y + 50 + k * 150), aw - 24)
 		if game.left_unit != null and a == game.left_area:
 			draw_string(font, Vector2(x0, CEIL_Y + 80), "※%sが取り残されている" % game.left_unit.uname,
 				HORIZONTAL_ALIGNMENT_CENTER, aw, 16, Color(1, 0.6, 0.6))
@@ -220,6 +217,26 @@ func _draw_day(font: Font, off: Vector2) -> void:
 
 
 ## 左上の小さな全体図：入口〜最深部のどこにいるか
+## 次のエリアの道1本ぶん：名前・敵の四角・クラス判定
+func _draw_path(font: Font, p: Dictionary, title: String, pos: Vector2, w: float) -> void:
+	var fight: bool = p.kind in ["battle", "treasure", "elite"]
+	var bg := Color(0.35, 0.12, 0.12, 0.35) if fight else Color(0.12, 0.25, 0.35, 0.35)
+	draw_rect(Rect2(pos, Vector2(w, 140)), bg)
+	var tc := Color(1, 0.65, 0.55) if fight else Color(0.6, 0.9, 1)
+	draw_string(font, pos + Vector2(8, 24), "%s　%s" % [title, game.path_text(p)], HORIZONTAL_ALIGNMENT_LEFT, w - 16, 16, tc)
+	var x := pos.x + 10
+	for e in p.enemies:
+		var c: Color = P.ENEMIES[e.type].color
+		var sz := 14.0 + float(e.max_hp) / 4.0
+		draw_rect(Rect2(Vector2(x, pos.y + 34 + 26 - sz * 0.5), Vector2(sz, sz)), c)
+		x += sz + 8
+	var y := pos.y + (82 if not p.enemies.is_empty() else 56)
+	for n in game.path_notes(p):
+		var nc := Color(0.6, 1, 0.6) if n[1] else (Color(1, 0.45, 0.45) if "不在" in n[0] else Color(1, 1, 1, 0.4))
+		draw_string(font, Vector2(pos.x + 10, y), ("✓ " if n[1] else "・") + n[0], HORIZONTAL_ALIGNMENT_LEFT, w - 20, 14, nc)
+		y += 19
+
+
 func _draw_minimap(font: Font) -> void:
 	var x := 10.0
 	var y := 10.0

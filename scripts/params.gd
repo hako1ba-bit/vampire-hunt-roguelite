@@ -41,6 +41,14 @@ const REST_HEAL := 0.25         # 休憩所の回復（最大HPの割合）
 const TRAP_MOVE_MIN := 15       # 罠のある近道の移動時間
 const TRAP_DISARM_MIN := 20     # 罠を解除する時間
 const TRAP_DAMAGE := 8
+# クラスごとの罠・宝箱の判定
+const TRAP_DISARM_SHOOTER_MIN := 5   # シューターがいれば罠をすぐ見抜く
+const TRAP_DAMAGE_ATTACKER := 4      # アタッカーが盾になると強行のダメージが減る
+const TRAP_HEAL_PRIEST := 6          # プリーストがいれば強行後に全員回復
+const CURSE_CHANCE := 0.35           # 宝箱が呪われている確率（予告で見える）
+const CURSE_DAMAGE := 6              # 呪いを祓えないと全員ダメージ
+const CURSE_PURIFY_MONEY := 15       # プリーストが祓うと上乗せ
+const PRY_MONEY := 10                # アタッカーが箱をこじ開けて上乗せ
 
 # 夜の防衛
 const NIGHT_POWER := 50.0         # 初日の軍団の強さ
