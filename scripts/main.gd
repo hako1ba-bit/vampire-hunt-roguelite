@@ -51,8 +51,6 @@ class Meter:
 		var day_phase := game.phase in [Game.Phase.DUNGEON, Game.Phase.MASTER, Game.Phase.HARPOON, Game.Phase.WINCH]
 		if not day_phase:
 			var t := "朝の編成と夕方の拠点強化では時間は進まない"
-			if game.phase == Game.Phase.NIGHT:
-				t = "夜：拠点のステータスだけで自動防衛。日の出（07:00）まで耐える"
 			draw_string(font, Vector2(14, 30), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.8, 0.8, 0.85))
 			return
 		var w := size.x - 28.0
@@ -471,6 +469,7 @@ func _update_top() -> void:
 	money_label.text = "所持金 %dG　防壁 %d/%d　突破 %d/%d" % [game.money, game.wall_hp, game.wall_max(),
 		game.breaches, P.BREACH_LIMIT]
 	_sync_log()
+	meter.visible = game.phase != Game.Phase.NIGHT
 	if hunt_area.visible:
 		_update_cards()
 
@@ -609,7 +608,7 @@ func _hint() -> String:
 		Game.Phase.EVENING:
 			return "次にやること：防壁を修復し、今夜の予告に合った設備（★）を強化して「夜を迎える」"
 		Game.Phase.NIGHT:
-			return "夜の防衛（オート）：拠点の強さだけで朝まで耐える"
+			return ""
 		Game.Phase.CLEAR:
 			return "クリア！　友だちにも遊んでもらおう"
 		Game.Phase.GAMEOVER:
@@ -904,21 +903,9 @@ func _burn() -> void:
 func _panel_evening() -> void:
 	prep_title.text = "%d日目　夕方の準備（拠点）" % game.day
 	prep_hint.text = _hint()
+	# 1列目：防衛設備の強化
 	_use(prep_cols[0])
-	_header("今夜の予告")
-	_text(game.forecast_text(), 18, Color(0.7, 0.8, 1.0))
-	_text("昼に倒した敵 %d体 → 夜の軍団が %d%% 弱まる" % [game.kills_today,
-		int(minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * game.kills_today) * 100)])
-	_text("拠点を突破された回数 %d/%d（%d回でゲームオーバー）" % [game.breaches, P.BREACH_LIMIT, P.BREACH_LIMIT], 16,
-		Color(1, 0.6, 0.6) if game.breaches > 0 else Color(0.85, 0.85, 0.9))
-	_header("隊員", "run")
-	for u in game.roster:
-		_text("・" + _ulabel(u), 15, u.color().lightened(0.3))
-	if game.left_unit != null:
-		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 15, Color(1, 0.6, 0.6))
-	_use(prep_cols[1])
-	_header("防衛設備", "run")
-	_text("夜は拠点の強さだけで守る。ランが終わると消える", 14, RUN_COL)
+	_header("防衛設備の強化", "run")
 	var rc := game.repair_cost()
 	if rc > 0:
 		_button("防壁を修復 %dG（HP %d/%d）" % [mini(rc, game.money), game.wall_hp, game.wall_max()],
@@ -934,6 +921,19 @@ func _panel_evening() -> void:
 		var star := "★おすすめ " if d.counter == _forecast_top() else ""
 		_button("強化 %dG：%s%s Lv%d→%d　%s" % [game.fac_cost(f), star, d.name, lv, lv + 1, d.desc],
 			func(): _msg(game.fac_up(f)), game.money < game.fac_cost(f))
+	# 2列目：今夜の予告と隊員
+	_use(prep_cols[1])
+	_header("今夜の予告")
+	_text(game.forecast_text(), 18, Color(0.7, 0.8, 1.0))
+	_text("昼に倒した敵 %d体 → 夜の軍団が %d%% 弱まる" % [game.kills_today,
+		int(minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * game.kills_today) * 100)])
+	_text("拠点を突破された回数 %d/%d（%d回でゲームオーバー）" % [game.breaches, P.BREACH_LIMIT, P.BREACH_LIMIT], 16,
+		Color(1, 0.6, 0.6) if game.breaches > 0 else Color(0.85, 0.85, 0.9))
+	_header("隊員", "run")
+	for u in game.roster:
+		_text("・" + _ulabel(u), 15, u.color().lightened(0.3))
+	if game.left_unit != null:
+		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 15, Color(1, 0.6, 0.6))
 	_use(prep_cols[2])
 	_panel_meta()
 	_main_action("▶ 夜を迎える", _on_night)
