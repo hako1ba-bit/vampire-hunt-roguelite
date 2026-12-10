@@ -31,9 +31,15 @@ jobs:
           unzip -q -j templates.tpz 'templates/web_nothreads_*' -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
       - name: Web版を書き出す
         run: |
+          SHA=${GITHUB_SHA::7}
+          sed -i "s/const BUILD := \"dev\"/const BUILD := \"$SHA\"/" scripts/title_screen.gd
           mkdir -p build/web
           ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --import --quit || true
           ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --export-release "Web" build/web/index.html
+          # ブラウザのキャッシュで古い版が出ないよう、データファイル名に版を付ける
+          mv build/web/index.pck build/web/index-$SHA.pck
+          sed -i "s/index\.pck/index-$SHA.pck/g" build/web/index.html
+          grep -o "index-$SHA.pck" build/web/index.html | head -2
           ls -la build/web
       - uses: actions/upload-pages-artifact@v3
         with:

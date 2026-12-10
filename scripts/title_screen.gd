@@ -5,6 +5,7 @@ extends Control
 signal started
 
 const TITLE := "ヴァンパイア討伐隊"
+const BUILD := "dev"   # 公開時に版（コミット）に置き換わる
 const SUBTITLE := "― 日没までに引きずり出せ ―（仮題）"
 
 const STORY := [
@@ -105,7 +106,7 @@ func show_title() -> void:
 	_title_box.add_child(_buttons)
 	_btn("はじめる", _start_story).grab_focus()
 	_btn("あそびかた", show_howto.bind(false))
-	_big_label("サンプル版　絵は仮の四角です", 16, Color(0.6, 0.6, 0.65))
+	_big_label("サンプル版　絵は仮の四角です　（版 %s）" % BUILD, 16, Color(0.6, 0.6, 0.65))
 
 
 func _start_story() -> void:
