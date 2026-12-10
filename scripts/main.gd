@@ -53,21 +53,41 @@ class Meter:
 			var t := "朝の編成と夕方の拠点強化では時間は進まない"
 			draw_string(font, Vector2(14, 30), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.8, 0.8, 0.85))
 			return
-		var w := size.x - 28.0
 		var left := maxf(0.0, float(game.time_left()))
 		var need := float(game.winch_needed())
 		var danger := need > left
-		var txt := "日没まで %s　　巻き上げに必要 %s" % [_hm(int(left)), _hm(int(need))]
-		if danger:
-			txt += "　　間に合わない！"
-		draw_string(font, Vector2(14, 20), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 17,
+		# 左に文字、右に 07:00〜19:00 の空の帯と太陽
+		var txt := "日没まで %s\n巻き上げに必要 %s" % [_hm(int(left)), _hm(int(need))]
+		draw_multiline_string(font, Vector2(14, 22), txt, HORIZONTAL_ALIGNMENT_LEFT, 230, 16, -1,
 			Color(1, 0.5, 0.5) if danger else Color.WHITE)
-		var y := 28.0
-		draw_rect(Rect2(14, y, w, 8), Color(0.22, 0.22, 0.26))
-		draw_rect(Rect2(14, y, w * left / P.DAY_MINUTES, 8), Color(0.95, 0.75, 0.30))
-		draw_rect(Rect2(14, y + 10, w, 6), Color(0.22, 0.22, 0.26))
-		draw_rect(Rect2(14, y + 10, w * minf(1.0, need / P.DAY_MINUTES), 6),
-			Color(0.9, 0.25, 0.25) if danger else Color(0.35, 0.6, 0.95))
+		var x0 := 250.0
+		var w := size.x - x0 - 70.0
+		var y := 8.0
+		var h := size.y - 16.0
+		var steps := 48
+		for i in range(steps):
+			var m := float(i) / steps
+			var c := Color(0.55, 0.70, 0.85).lerp(Color(0.45, 0.65, 0.95), minf(1.0, m * 2.0))
+			if m > 0.5:
+				c = Color(0.45, 0.65, 0.95).lerp(Color(0.90, 0.45, 0.30), (m - 0.5) * 2.0)
+			draw_rect(Rect2(x0 + w * m, y, w / steps + 1.0, h), c)
+		draw_string(font, Vector2(x0 + 4, y + h - 4), "07:00", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0, 0, 0, 0.6))
+		draw_string(font, Vector2(x0 + w + 6, y + h - 4), "19:00\n日没", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.7, 0.5))
+		# 巻き上げを始めないと間に合わない時刻の線
+		var limit := clampf((P.DAY_MINUTES - need) / P.DAY_MINUTES, 0.0, 1.0)
+		var lx := x0 + w * limit
+		draw_rect(Rect2(lx, y, x0 + w - lx, h), Color(0.6, 0.0, 0.1, 0.35))
+		draw_line(Vector2(lx, y), Vector2(lx, y + h), Color(0.9, 0.15, 0.2), 2)
+		draw_string(font, Vector2(lx - 160, y + 13), "巻き上げ開始の限界 →", HORIZONTAL_ALIGNMENT_RIGHT, 156, 12, Color(0.5, 0.0, 0.05))
+		# 太陽：時刻に合わせて左から右へ、弧を描いて動く
+		var t := clampf(float(game.minutes) / P.DAY_MINUTES, 0.0, 1.0)
+		var sx := x0 + w * t
+		var sy := y + h - 8.0 - sin(t * PI) * (h - 20.0)
+		var sun_col := Color(1.0, 0.85, 0.3).lerp(Color(1.0, 0.5, 0.2), t)
+		draw_circle(Vector2(sx, sy), 11.0, Color(1, 0.9, 0.5, 0.35))
+		draw_circle(Vector2(sx, sy), 8.0, sun_col)
+		if danger:
+			draw_string(font, Vector2(sx + 14, sy + 5), "間に合わない！", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0, 0.05))
 
 	func _hm(m: int) -> String:
 		return "%d:%02d" % [m / 60, m % 60]
@@ -142,7 +162,7 @@ func _build_ui() -> void:
 	_build_prep(root)
 
 	meter = Meter.new()
-	meter.custom_minimum_size = Vector2(0, 50)
+	meter.custom_minimum_size = Vector2(0, 56)
 	hunt_area.add_child(meter)
 
 	var mid := HBoxContainer.new()
