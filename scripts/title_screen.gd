@@ -27,7 +27,11 @@ const HOWTO := """[b][color=#f0c060]1日の流れ[/color][/b]
 ・倒れた仲間は戻らない。全滅しても隊長は必ず帰ってくる（酒場には毎朝1人、無料の傭兵がいる）
 ・撤退すると、奥にいるほど仲間が取り残されやすい。翌日そのエリアまで行けば救出できる
 ・19:00を過ぎるとマスターに逃げられる。削ったダメージは翌日半分だけ回復している
-・夜に拠点を2回突破されるか、5日を過ぎるとゲームオーバー"""
+・夜に拠点を2回突破されるか、5日を過ぎるとゲームオーバー
+
+[b][color=#c78cff]残るもの・消えるもの[/color][/b]
+・[color=#c78cff]永続[/color]の印：名声と永続強化。ゲームオーバーになっても残る（ブラウザに保存）
+・[color=#9ea8b8]このランだけ[/color]の印：お金、隊員、クラス強化、防衛設備。ランが終わると消える"""
 
 var _page := 0
 var _body: RichTextLabel
@@ -53,8 +57,8 @@ func _ready() -> void:
 	_body.bbcode_enabled = true
 	_body.fit_content = true
 	_body.custom_minimum_size = Vector2(820, 0)
-	_body.add_theme_font_size_override("normal_font_size", 20)
-	_body.add_theme_font_size_override("bold_font_size", 20)
+	_body.add_theme_font_size_override("normal_font_size", 17)
+	_body.add_theme_font_size_override("bold_font_size", 17)
 	_buttons = HBoxContainer.new()
 	_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	_buttons.add_theme_constant_override("separation", 20)
@@ -112,7 +116,7 @@ func _start_story() -> void:
 func _show_story() -> void:
 	_clear()
 	_big_label("ストーリー　%d / %d" % [_page + 1, STORY.size()], 18, Color(0.7, 0.7, 0.75))
-	_body.text = STORY[_page]
+	_body.text = "[font_size=21]%s[/font_size]" % STORY[_page]
 	_title_box.add_child(_body)
 	_title_box.add_child(_buttons)
 	var last: bool = _page >= STORY.size() - 1

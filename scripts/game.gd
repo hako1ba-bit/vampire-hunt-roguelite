@@ -5,6 +5,8 @@ extends RefCounted
 enum Phase { MORNING, DUNGEON, MASTER, HARPOON, WINCH, EVENING, NIGHT, CLEAR, GAMEOVER }
 
 var rng := RandomNumberGenerator.new()
+var meta: Meta                 # ゲームオーバー後も残るもの（名声・永続強化）
+var fame_run := 0              # このランで得た名声
 var phase := Phase.MORNING
 var day := 1
 var minutes := 0               # 07:00からの経過分
@@ -34,7 +36,8 @@ var forecast := {}             # 今夜の軍団の内訳 {type: 割合}
 var night_report: Dictionary = {}
 
 
-func _init(seed_value: int = -1) -> void:
+func _init(seed_value: int = -1, meta_data: Meta = null) -> void:
+	meta = meta_data if meta_data != null else Meta.new()
 	if seed_value >= 0:
 		rng.seed = seed_value
 	else:
@@ -49,6 +52,11 @@ func say(t: String) -> void:
 # ラン開始・朝
 # ============================================================
 func new_run() -> void:
+	meta.runs += 1
+	meta.save()
+	for c in class_lv:
+		class_lv[c] = 1 + meta.level("class_start")
+	wall_hp = wall_max()
 	roster.clear()
 	roster.append(Unit.create(_pick_name(), "attacker", 1))
 	roster.append(Unit.create(_pick_name(), "shooter", 1))
@@ -101,15 +109,15 @@ func _roll_tavern() -> void:
 		tavern.append({"unit": Unit.create(_pick_name(), c, lv), "cost": int(P.CLASSES[c].cost) * lv})
 	# 無料の傭兵は毎朝1人、Lv1・クラスはランダム
 	var fc: String = keys[rng.randi_range(0, keys.size() - 1)]
-	tavern.append({"unit": Unit.create(_pick_name(), fc, 1), "cost": 0})
+	tavern.append({"unit": Unit.create(_pick_name(), fc, 1 + meta.level("tavern")), "cost": 0})
 
 
 func hire(i: int) -> String:
 	if i < 0 or i >= tavern.size():
 		return ""
 	var t: Dictionary = tavern[i]
-	if roster.size() + (1 if left_unit != null else 0) >= P.ROSTER_MAX:
-		return "宿舎がいっぱい（上限%d人）" % P.ROSTER_MAX
+	if roster.size() + (1 if left_unit != null else 0) >= roster_max():
+		return "宿舎がいっぱい（上限%d人）" % roster_max()
 	if money < int(t.cost):
 		return "お金が足りない"
 	money -= int(t.cost)
@@ -120,6 +128,30 @@ func hire(i: int) -> String:
 		party.append(u)
 	say("%sを雇った。" % u.label())
 	return ""
+
+
+func roster_max() -> int:
+	return P.ROSTER_MAX + meta.level("lodging")
+
+
+func winch_min() -> int:
+	return P.WINCH_MIN - 5 * meta.level("winch")
+
+
+func add_fame(n: int) -> void:
+	fame_run += n
+	meta.fame += n
+
+
+## 永続強化を買う（効果はすぐ反映。クラス強化の初期Lvだけは次のランから）
+func buy_meta(k: String) -> String:
+	var before := wall_max()
+	var err := meta.buy(k)
+	if err == "":
+		if k == "wall":
+			wall_hp += wall_max() - before
+		say("永続強化：%s Lv%d" % [Meta.UPGRADES[k].name, meta.level(k)])
+	return err
 
 
 func dismiss(u: Unit) -> void:
@@ -208,7 +240,7 @@ func time_left() -> int:
 ## 今マスターを巻き上げ始めたら必要な時間
 func winch_needed() -> int:
 	var d := area if phase in [Phase.WINCH, Phase.HARPOON, Phase.MASTER] else P.DEPTH
-	return d * P.WINCH_MIN
+	return d * winch_min()
 
 
 func is_sunset() -> bool:
@@ -225,6 +257,7 @@ func advance() -> Dictionary:
 		left_unit.alive = true
 		roster.append(left_unit)
 		say("%sを救出した！（拠点に戻る）" % left_unit.uname)
+		add_fame(Meta.FAME_RESCUE)
 		res["rescued"] = left_unit.uname
 		left_unit = null
 	if area >= P.DEPTH:
@@ -362,6 +395,7 @@ func _on_enemy_killed(e: Dictionary) -> void:
 	var d: Dictionary = P.ENEMIES[e.type]
 	money += int(d.money)
 	kills_today += 1
+	add_fame(Meta.FAME_PER_KILL)
 	for u in alive_party():
 		if u.gain_xp(int(d.xp)):
 			say("%sがLv%dに上がった！" % [u.uname, u.level])
@@ -410,7 +444,7 @@ func start_winch() -> void:
 
 ## 巻き上げを1エリア進める。"clear" / "detach" / "sunset" / ""
 func winch_step() -> String:
-	minutes += P.WINCH_MIN
+	minutes += winch_min()
 	area -= 1
 	if is_sunset() and area > 0:
 		_sunset()
@@ -418,6 +452,11 @@ func winch_step() -> String:
 	if area <= 0:
 		phase = Phase.CLEAR
 		say("%s 入口の外へ引きずり出した！マスターは日光で燃え尽きた。" % P.clock_text(minutes))
+		var bonus := Meta.FAME_CLEAR + (P.DAY_LIMIT - day) * 10
+		add_fame(bonus)
+		meta.clears += 1
+		meta.save()
+		say("名声 +%d（このランで合計 %d）" % [bonus, fame_run])
 		return "clear"
 	var chance := maxf(0.05, P.DETACH_BASE - P.DETACH_PER_MEMBER * alive_party().size())
 	if rng.randf() < chance:
@@ -471,7 +510,7 @@ func start_evening() -> void:
 
 
 func wall_max() -> int:
-	return P.WALL_HP + P.WALL_HP_PER_LV * (int(fac_lv.wall) - 1)
+	return P.WALL_HP + P.WALL_HP_PER_LV * (int(fac_lv.wall) - 1) + 20 * meta.level("wall")
 
 
 func repair_cost() -> int:
@@ -569,7 +608,9 @@ func finish_night() -> String:
 		say("拠点を突破された！（%d/%d回目）その時点で朝が来て軍団は撤退した。" % [breaches, P.BREACH_LIMIT])
 	else:
 		say("夜を守り切った。")
+		add_fame(Meta.FAME_NIGHT)
 	say("防衛で%dゴールド稼いだ。防壁HP %d/%d" % [r.earned, wall_hp, wall_max()])
+	meta.save()
 	if breaches >= P.BREACH_LIMIT:
 		gameover_reason = "同じステージで拠点を%d回突破された" % P.BREACH_LIMIT
 		phase = Phase.GAMEOVER

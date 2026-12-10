@@ -2,7 +2,12 @@ extends Control
 ## 画面とゲームの流れ。朝の編成 → 昼の討伐 → マスター戦 → ハープーン → 巻き上げ
 ## → 夕方の拠点強化 → 夜の自動防衛 → 翌朝。
 
+const PERM_COL := Color(0.78, 0.55, 1.0)   # 永続（名声）の色
+const RUN_COL := Color(0.62, 0.66, 0.72)   # このランだけの色
+
 var game: Game
+var meta: Meta
+var fame_label: Label
 var stage: StageView
 var meter: Meter
 var day_label: Label
@@ -13,6 +18,13 @@ var speed_button: Button
 var log_box: RichTextLabel
 var panel: VBoxContainer
 var hint_label: Label
+var hunt_area: VBoxContainer     # 討伐・防衛の画面
+var prep_area: VBoxContainer     # 準備（朝・夕方）の画面
+var prep_title: Label
+var prep_hint: Label
+var prep_cols: Array[VBoxContainer] = []
+var prep_action: HBoxContainer
+var hunt_panel: VBoxContainer
 var title: TitleScreen
 var speed := 1.0
 var log_shown := 0
@@ -59,6 +71,7 @@ class Meter:
 
 
 func _ready() -> void:
+	meta = Meta.load_or_new()
 	_build_ui()
 	_new_game()
 	title = TitleScreen.new()
@@ -67,7 +80,7 @@ func _ready() -> void:
 
 
 func _new_game() -> void:
-	game = Game.new()
+	game = Game.new(-1, meta)
 	stage.game = game
 	meter.game = game
 	log_box.clear()
@@ -97,6 +110,9 @@ func _build_ui() -> void:
 	clock_label = _label(top, 28)
 	phase_label = _label(top, 20)
 	money_label = _label(top, 20)
+	fame_label = _label(top, 20)
+	fame_label.add_theme_color_override("font_color", PERM_COL)
+	fame_label.tooltip_text = "名声はゲームオーバー後も残る。永続強化に使う"
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(spacer)
@@ -114,17 +130,23 @@ func _build_ui() -> void:
 	to_title.pressed.connect(func(): title.show_title())
 	top.add_child(to_title)
 
+	hunt_area = VBoxContainer.new()
+	hunt_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hunt_area.add_theme_constant_override("separation", 0)
+	root.add_child(hunt_area)
+	_build_prep(root)
+
 	meter = Meter.new()
 	meter.custom_minimum_size = Vector2(0, 50)
-	root.add_child(meter)
+	hunt_area.add_child(meter)
 
 	stage = StageView.new()
 	stage.custom_minimum_size = Vector2(0, 320)
-	root.add_child(stage)
+	hunt_area.add_child(stage)
 
 	var bottom := HBoxContainer.new()
 	bottom.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_child(bottom)
+	hunt_area.add_child(bottom)
 	log_box = RichTextLabel.new()
 	log_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_box.size_flags_stretch_ratio = 1.1
@@ -159,9 +181,65 @@ func _build_ui() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right.add_child(scroll)
-	panel = VBoxContainer.new()
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(panel)
+	hunt_panel = VBoxContainer.new()
+	hunt_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(hunt_panel)
+	panel = hunt_panel
+
+
+## 準備画面：見出し＋3列＋下に大きな決定ボタン
+func _build_prep(root: Control) -> void:
+	prep_area = VBoxContainer.new()
+	prep_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	prep_area.add_theme_constant_override("separation", 8)
+	prep_area.visible = false
+	root.add_child(prep_area)
+	var band := PanelContainer.new()
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.20, 0.15, 0.10)
+	bsb.content_margin_left = 16
+	bsb.content_margin_top = 8
+	bsb.content_margin_bottom = 8
+	band.add_theme_stylebox_override("panel", bsb)
+	prep_area.add_child(band)
+	var bv := VBoxContainer.new()
+	band.add_child(bv)
+	prep_title = _label(bv, 30)
+	prep_title.add_theme_color_override("font_color", Color(1, 0.85, 0.45))
+	prep_hint = _label(bv, 17)
+	prep_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prep_hint.add_theme_color_override("font_color", Color(0.95, 0.88, 0.7))
+	var cols := HBoxContainer.new()
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 8)
+	prep_area.add_child(cols)
+	for i in range(3):
+		var pc := PanelContainer.new()
+		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.13, 0.12, 0.16) if i < 2 else Color(0.14, 0.10, 0.20)
+		sb.set_corner_radius_all(6)
+		sb.content_margin_left = 10
+		sb.content_margin_right = 10
+		sb.content_margin_top = 6
+		sb.content_margin_bottom = 6
+		pc.add_theme_stylebox_override("panel", sb)
+		cols.add_child(pc)
+		var sc := ScrollContainer.new()
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		pc.add_child(sc)
+		var v := VBoxContainer.new()
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sc.add_child(v)
+		prep_cols.append(v)
+	prep_action = HBoxContainer.new()
+	prep_action.alignment = BoxContainer.ALIGNMENT_END
+	prep_action.custom_minimum_size = Vector2(0, 56)
+	prep_area.add_child(prep_action)
+
+
+func _use(c: Container) -> void:
+	panel = c
 
 
 func _label(parent: Node, fs: int, text: String = "") -> Label:
@@ -179,6 +257,7 @@ func _button(text: String, cb: Callable, disabled: bool = false) -> Button:
 	b.disabled = disabled
 	b.pressed.connect(cb)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.custom_minimum_size = Vector2(0, 34)
 	if text.begins_with("▶"):
 		b.add_theme_font_size_override("font_size", 19)
@@ -194,21 +273,69 @@ func _text(t: String, fs: int = 16, color: Color = Color(0.9, 0.9, 0.9)) -> Labe
 	return l
 
 
-func _header(t: String) -> void:
+## kind: "run" = このランだけ、"perm" = 永続（ゲームオーバー後も残る）
+func _header(t: String, kind: String = "") -> void:
 	var sp := Control.new()
 	sp.custom_minimum_size = Vector2(0, 6)
 	panel.add_child(sp)
-	_text(t, 18, Color(1, 0.85, 0.4))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	panel.add_child(row)
+	if kind != "":
+		row.add_child(_tag(kind))
+	var l := _label(row, 18, t)
+	l.add_theme_color_override("font_color", PERM_COL if kind == "perm" else Color(1, 0.85, 0.4))
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var line := ColorRect.new()
 	line.color = Color(0.5, 0.4, 0.2)
 	line.custom_minimum_size = Vector2(0, 1)
 	panel.add_child(line)
 
 
+func _tag(kind: String) -> PanelContainer:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.40, 0.22, 0.60) if kind == "perm" else Color(0.26, 0.28, 0.32)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	pc.add_theme_stylebox_override("panel", sb)
+	var l := Label.new()
+	l.text = "永続" if kind == "perm" else "このランだけ"
+	l.add_theme_font_size_override("font_size", 14)
+	l.tooltip_text = "ゲームオーバー後も残る" if kind == "perm" else "ゲームオーバーやクリアで失われる"
+	pc.tooltip_text = l.tooltip_text
+	pc.add_child(l)
+	pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return pc
+
+
+func _panel_meta() -> void:
+	_header("永続強化（名声 %d）" % meta.fame, "perm")
+	_text("名声で買う。ゲームオーバーになっても残る。名声は敵を倒す・夜を守る・救出・クリアで貯まる", 14, PERM_COL)
+	for k in Meta.UPGRADES:
+		var d: Dictionary = Meta.UPGRADES[k]
+		var lv := meta.level(k)
+		if lv >= int(d.max):
+			_text("%s Lv%d（上限）：%s" % [d.name, lv, d.desc], 16, PERM_COL)
+			continue
+		var c := meta.cost(k)
+		var b := _button("名声%d：%s Lv%d→%d　%s" % [c, d.name, lv, lv + 1, d.desc],
+			func(): _msg(game.buy_meta(k)), meta.fame < c)
+		b.add_theme_color_override("font_color", PERM_COL)
+
+
 func _clear_panel() -> void:
-	for c in panel.get_children():
-		panel.remove_child(c)
-		c.queue_free()
+	var targets: Array = [hunt_panel, prep_action]
+	targets.append_array(prep_cols)
+	for t in targets:
+		for c in t.get_children():
+			t.remove_child(c)
+			c.queue_free()
+	prep_title.remove_theme_color_override("font_color")
+	prep_title.add_theme_color_override("font_color", Color(1, 0.85, 0.45))
+	_use(hunt_panel)
 
 
 func _on_speed() -> void:
@@ -256,6 +383,7 @@ func _update_top() -> void:
 		Game.Phase.NIGHT: "夜：防衛", Game.Phase.CLEAR: "クリア", Game.Phase.GAMEOVER: "ゲームオーバー"}
 	phase_label.text = names[game.phase]
 	hint_label.text = _hint()
+	fame_label.text = "名声 %d" % meta.fame
 	money_label.text = "所持金 %dG　防壁 %d/%d　突破 %d/%d" % [game.money, game.wall_hp, game.wall_max(),
 		game.breaches, P.BREACH_LIMIT]
 	_sync_log()
@@ -268,7 +396,7 @@ func _hint() -> String:
 				return "次にやること：連れて行く仲間にチェックを入れる。誰もいなければ酒場の無料の傭兵を雇おう"
 			return "次にやること：仲間・雇用・クラス強化を整えて「出発する」。今夜の予告も見ておこう"
 		Game.Phase.DUNGEON:
-			var best := game.minutes + (P.DEPTH - game.area) * P.MOVE_MIN + P.DEPTH * P.WINCH_MIN
+			var best := game.minutes + (P.DEPTH - game.area) * P.MOVE_MIN + P.DEPTH * game.winch_min()
 			return "次にやること：「進む」か「戻る」か。戦闘なしでも最深部まで行って巻き上げると %s 着（＋マスター戦の時間）" % P.clock_text(best)
 		Game.Phase.MASTER:
 			return "マスター戦（オート）：HPを30%まで削るとハープーンを撃ち込む"
@@ -287,67 +415,106 @@ func _hint() -> String:
 
 func refresh() -> void:
 	_update_top()
+	var prep := game.phase in [Game.Phase.MORNING, Game.Phase.EVENING, Game.Phase.CLEAR, Game.Phase.GAMEOVER]
+	prep_area.visible = prep
+	hunt_area.visible = not prep
+	log_box.visible = game.phase != Game.Phase.NIGHT
 	stage.mode = "night" if game.phase == Game.Phase.NIGHT else "day"
-	if game.phase in [Game.Phase.MORNING, Game.Phase.EVENING, Game.Phase.CLEAR, Game.Phase.GAMEOVER]:
+	if prep:
 		stage.popups.clear()
 	_clear_panel()
 	match game.phase:
 		Game.Phase.MORNING:
 			_panel_morning()
 		Game.Phase.DUNGEON:
+			_use(hunt_panel)
 			_panel_dungeon()
 		Game.Phase.EVENING:
 			_panel_evening()
-		Game.Phase.CLEAR:
-			_text("ステージクリア！", 26, Color(1, 0.85, 0.4))
-			_text("%d日目、%sにマスターを日の光で焼いた。" % [game.day, P.clock_text(game.minutes)])
-			_button("▶ もう一度", _new_game)
-			_button("タイトルへ", func(): title.show_title())
-		Game.Phase.GAMEOVER:
-			_text("ゲームオーバー", 26, Color(1, 0.4, 0.4))
-			_text(game.gameover_reason)
-			_button("▶ もう一度", _new_game)
-			_button("タイトルへ", func(): title.show_title())
+		Game.Phase.CLEAR, Game.Phase.GAMEOVER:
+			_panel_end()
+	_use(hunt_panel)
+
+
+func _main_action(text: String, cb: Callable, disabled: bool = false) -> void:
+	var b := Button.new()
+	b.text = text
+	b.disabled = disabled
+	b.custom_minimum_size = Vector2(320, 50)
+	b.add_theme_font_size_override("font_size", 22)
+	b.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
+	b.pressed.connect(cb)
+	prep_action.add_child(b)
+
+
+func _sub_action(text: String, cb: Callable) -> void:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(160, 50)
+	b.pressed.connect(cb)
+	prep_action.add_child(b)
 
 
 # ============================================================
-# 朝：編成
+# 準備：朝
 # ============================================================
 func _panel_morning() -> void:
-	_button("▶ 出発する（07:00）" if not game.party.is_empty() else "仲間を1人以上選んで（酒場の無料傭兵も使える）",
-		_on_depart, game.party.is_empty())
-	_text("今夜の予告：%s（夕方に備えよう）" % game.forecast_text(), 16, Color(0.7, 0.8, 1.0))
-	_header("連れて行く仲間（チェックした%d人まで）" % P.PARTY_SIZE)
+	prep_title.text = "%d日目　朝の準備（拠点）" % game.day
+	prep_hint.text = _hint() + "\n今夜の予告：%s" % game.forecast_text()
+	# 1列目：隊員
+	_use(prep_cols[0])
+	_header("連れて行く仲間（%d人まで）" % P.PARTY_SIZE, "run")
+	_text("チェックを入れた仲間が討伐に出る。残りは控えとして拠点で待つ", 14, RUN_COL)
 	for u in game.roster:
 		var row := HBoxContainer.new()
 		panel.add_child(row)
 		var cb := CheckBox.new()
-		cb.text = u.label()
+		cb.text = _ulabel(u)
 		cb.button_pressed = game.party.has(u)
 		cb.disabled = not game.party.has(u) and game.party.size() >= P.PARTY_SIZE
 		cb.toggled.connect(func(_on): game.toggle_party(u); refresh())
 		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.add_theme_color_override("font_color", u.color().lightened(0.3))
 		row.add_child(cb)
 		var d := Button.new()
 		d.text = "解雇"
 		d.pressed.connect(func(): game.dismiss(u); refresh())
 		row.add_child(d)
-	_header("酒場で雇う（宿舎 %d/%d人・顔ぶれは毎朝変わる）" % [game.roster.size(), P.ROSTER_MAX])
+	if game.roster.is_empty():
+		_text("隊員がいない。酒場の無料の傭兵を雇おう", 16, Color(1, 0.6, 0.6))
+	if game.left_unit != null:
+		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 16, Color(1, 0.6, 0.6))
+	# 2列目：酒場とクラス強化
+	_use(prep_cols[1])
+	_header("酒場（宿舎 %d/%d人）" % [game.roster.size(), game.roster_max()], "run")
+	_text("顔ぶれは毎朝変わる。1人は無料。攻撃力はクラス強化で決まる（雇う前に強化しても反映される）", 14, RUN_COL)
 	for i in range(game.tavern.size()):
 		var t: Dictionary = game.tavern[i]
 		var u: Unit = t.unit
 		var cost := "無料" if int(t.cost) == 0 else "%dG" % int(t.cost)
-		_button("雇う %s ― %s" % [cost, u.label()], func(): _msg(game.hire(i)), game.money < int(t.cost))
-	_header("クラス強化（そのクラス全員の攻撃力が上がる）")
+		_button("雇う %s：%s" % [cost, _ulabel(u)], func(): _msg(game.hire(i)), game.money < int(t.cost))
+	_header("クラス強化", "run")
+	_text("そのクラス全員の攻撃力が上がる。隊員が死んでも残るが、ランが終わると消える", 14, RUN_COL)
 	for c in P.CLASSES:
 		var lv := int(game.class_lv[c])
 		var d: Dictionary = P.CLASSES[c]
-		var txt := "%s Lv%d（攻撃 %d・%sに強い）" % [d.name, lv, game.attack_of_class(c), _weak_name(d.weak)]
+		var txt := "%s Lv%d（攻撃%d・%sに強い）" % [d.name, lv, game.attack_of_class(c), _weak_name(d.weak)]
 		if lv < P.CLASS_LV_MAX:
-			_button("強化 %dG ― %s" % [game.class_up_cost(c), txt], func(): _msg(game.class_up(c)),
+			_button("強化 %dG：%s" % [game.class_up_cost(c), txt], func(): _msg(game.class_up(c)),
 				game.money < game.class_up_cost(c))
 		else:
 			_text(txt + "（上限）")
+	# 3列目：永続強化
+	_use(prep_cols[2])
+	_panel_meta()
+	_main_action("▶ 出発する（07:00）" if not game.party.is_empty() else "仲間を選んでください",
+		_on_depart, game.party.is_empty())
+
+
+## 隊員の表示。攻撃力はクラス強化から決まる
+func _ulabel(u: Unit) -> String:
+	return "%s（%s Lv%d）HP%d/%d 攻撃%d" % [u.uname, u.class_name_ja(), u.level, u.hp, u.max_hp,
+		game.attack_of_class(u.cls)]
 
 
 func _weak_name(t: String) -> String:
@@ -379,7 +546,7 @@ func _panel_dungeon() -> void:
 	for u in game.alive_party():
 		var r := float(u.hp) / u.max_hp
 		var col := Color(0.9, 0.9, 0.9) if r > 0.5 else (Color(1, 0.8, 0.4) if r > 0.25 else Color(1, 0.45, 0.45))
-		_text("・" + u.label(), 16, col)
+		_text("・" + _ulabel(u), 16, col)
 	if game.left_unit != null:
 		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 16, Color(1, 0.6, 0.6))
 	if game.master_damage > 0:
@@ -538,11 +705,23 @@ func _burn() -> void:
 # 夕方：拠点強化
 # ============================================================
 func _panel_evening() -> void:
+	prep_title.text = "%d日目　夕方の準備（拠点）" % game.day
+	prep_hint.text = _hint()
+	_use(prep_cols[0])
 	_header("今夜の予告")
 	_text(game.forecast_text(), 18, Color(0.7, 0.8, 1.0))
 	_text("昼に倒した敵 %d体 → 夜の軍団が %d%% 弱まる" % [game.kills_today,
 		int(minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * game.kills_today) * 100)])
-	_header("拠点の修復と強化")
+	_text("拠点を突破された回数 %d/%d（%d回でゲームオーバー）" % [game.breaches, P.BREACH_LIMIT, P.BREACH_LIMIT], 16,
+		Color(1, 0.6, 0.6) if game.breaches > 0 else Color(0.85, 0.85, 0.9))
+	_header("隊員", "run")
+	for u in game.roster:
+		_text("・" + _ulabel(u), 15, u.color().lightened(0.3))
+	if game.left_unit != null:
+		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 15, Color(1, 0.6, 0.6))
+	_use(prep_cols[1])
+	_header("防衛設備", "run")
+	_text("夜は拠点の強さだけで守る。ランが終わると消える", 14, RUN_COL)
 	var rc := game.repair_cost()
 	if rc > 0:
 		_button("防壁を修復 %dG（HP %d/%d）" % [mini(rc, game.money), game.wall_hp, game.wall_max()],
@@ -556,9 +735,38 @@ func _panel_evening() -> void:
 			_text("%s Lv%d（上限）" % [d.name, lv])
 			continue
 		var star := "★おすすめ " if d.counter == _forecast_top() else ""
-		_button("強化 %dG ― %s%s Lv%d→%d：%s" % [game.fac_cost(f), star, d.name, lv, lv + 1, d.desc],
+		_button("強化 %dG：%s%s Lv%d→%d　%s" % [game.fac_cost(f), star, d.name, lv, lv + 1, d.desc],
 			func(): _msg(game.fac_up(f)), game.money < game.fac_cost(f))
-	_button("▶ 夜を迎える", _on_night)
+	_use(prep_cols[2])
+	_panel_meta()
+	_main_action("▶ 夜を迎える", _on_night)
+
+
+# ============================================================
+# クリア／ゲームオーバー
+# ============================================================
+func _panel_end() -> void:
+	var cleared := game.phase == Game.Phase.CLEAR
+	prep_title.text = "ステージクリア！" if cleared else "ゲームオーバー"
+	prep_title.add_theme_color_override("font_color", Color(1, 0.85, 0.45) if cleared else Color(1, 0.45, 0.45))
+	if cleared:
+		prep_hint.text = "%d日目、%sにマスターを日の光で焼いた。" % [game.day, P.clock_text(game.minutes)]
+	else:
+		prep_hint.text = game.gameover_reason
+	_use(prep_cols[0])
+	_header("残るもの", "perm")
+	_text("名声：このランで +%d（合計 %d）" % [game.fame_run, meta.fame], 18, PERM_COL)
+	_text("永続強化はそのまま次のランに持ち越す", 16, PERM_COL)
+	_text("これまで %d回挑戦、%d回クリア" % [meta.runs, meta.clears], 15, Color(0.8, 0.8, 0.85))
+	_use(prep_cols[1])
+	_header("失うもの", "run")
+	for t in ["お金（%dG）" % game.money, "隊員とレベル（%d人）" % game.roster.size(), "クラス強化",
+			"防衛設備（防壁・射撃台・結界）"]:
+		_text("・" + t, 16, RUN_COL)
+	_use(prep_cols[2])
+	_panel_meta()
+	_sub_action("タイトルへ", func(): title.show_title())
+	_main_action("▶ 新しいランを始める", _new_game)
 
 
 func _forecast_top() -> String:
@@ -578,6 +786,9 @@ func _on_night() -> void:
 	_clear_panel()
 	_text("防衛中……（オート）", 18, Color(0.8, 0.8, 0.85))
 	var r := game.run_night()
+	prep_area.visible = false
+	hunt_area.visible = true
+	log_box.visible = false
 	stage.mode = "night"
 	var wall_now := int(r.wall_before)
 	game.wall_hp = wall_now  # 演出のため一時的に戻す
@@ -609,6 +820,12 @@ func _on_night() -> void:
 	_clear_panel()
 	_header("朝が来た")
 	_text("防衛結果：防壁 %d → %d、稼いだお金 %dG" % [int(r.wall_before), int(r.wall_after), int(r.earned)])
+	for w in r.waves:
+		var parts: Array = []
+		for t in w.types:
+			parts.append("%s %d" % [P.ENEMIES[t].name, int(round(float(w.types[t].power)))])
+		_text("・%s　%s → 防壁に%dダメージ%s" % [w.label, "／".join(parts), int(w.damage), "（突破！）" if w.breach else ""],
+			15, Color(1, 0.6, 0.6) if w.breach else Color(0.8, 0.8, 0.88))
 	if r.breached:
 		_text("拠点を突破された（%d/%d回目）" % [game.breaches, P.BREACH_LIMIT], 18, Color(1, 0.4, 0.4))
 	_button("▶ 翌朝へ", _on_morning)
