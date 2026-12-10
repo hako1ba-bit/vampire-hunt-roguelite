@@ -481,8 +481,7 @@ func _update_cards() -> void:
 		cards.remove_child(c)
 		c.queue_free()
 	if game.phase == Game.Phase.NIGHT:
-		var l := _label(cards, 16, "夜は拠点だけで守る。\n隊員は休んでいる")
-		l.add_theme_color_override("font_color", Color(0.7, 0.7, 0.8))
+		_night_cards()
 		return
 	for u in game.party:
 		cards.add_child(_card(u))
@@ -496,6 +495,50 @@ func _update_cards() -> void:
 		var l := _label(cards, 14, "救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area])
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.add_theme_color_override("font_color", Color(1, 0.6, 0.6))
+
+
+## 夜の画面の左：拠点の強化の内容
+func _night_cards() -> void:
+	var t := _label(cards, 17, "拠点の強化")
+	t.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
+	var cols := {"wall": Color(0.6, 0.6, 0.65), "tower": Color(0.75, 0.6, 0.4), "ward": Color(0.6, 0.8, 1.0)}
+	for f in P.FACILITIES:
+		var d: Dictionary = P.FACILITIES[f]
+		var lv := int(game.fac_lv[f])
+		var pc := _card_box(cols[f] if lv > 0 else Color(0.3, 0.3, 0.3))
+		var v := pc.get_child(0)
+		_label(v, 18, "%s　Lv%d" % [d.name, lv])
+		var cut := int(minf(0.9, float(d.per_lv) * lv) * 100)
+		var el := _label(v, 14, "%sを%d%%防ぐ" % [P.ENEMIES[d.counter].name, cut] if lv > 0 else "未強化（%sを防げない）" % P.ENEMIES[d.counter].name)
+		el.add_theme_color_override("font_color", Color(1, 0.7, 0.4) if lv > 0 else Color(0.6, 0.6, 0.65))
+		if f == "wall":
+			var bar := ProgressBar.new()
+			bar.max_value = game.wall_max()
+			bar.value = game.wall_hp
+			bar.show_percentage = false
+			bar.custom_minimum_size = Vector2(0, 12)
+			var r := float(game.wall_hp) / game.wall_max()
+			var fill := StyleBoxFlat.new()
+			fill.bg_color = Color(0.3, 0.85, 0.3) if r > 0.5 else (Color(0.95, 0.75, 0.25) if r > 0.25 else Color(0.95, 0.3, 0.3))
+			bar.add_theme_stylebox_override("fill", fill)
+			var bgs := StyleBoxFlat.new()
+			bgs.bg_color = Color(0.25, 0.08, 0.08)
+			bar.add_theme_stylebox_override("background", bgs)
+			v.add_child(bar)
+			_label(v, 15, "HP %d/%d（0で突破される）" % [game.wall_hp, game.wall_max()])
+		cards.add_child(pc)
+	var info := _card_box(Color(0.8, 0.55, 0.9))
+	var iv := info.get_child(0)
+	_label(iv, 16, "今夜の軍団")
+	var fl := _label(iv, 14, game.forecast_text())
+	fl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label(iv, 14, "昼に倒した敵%d体 → %d%%弱体" % [game.kills_today,
+		int(minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * game.kills_today) * 100)])
+	_label(iv, 14, "突破された回数 %d/%d" % [game.breaches, P.BREACH_LIMIT])
+	if meta.level("wall") > 0:
+		var pl := _label(iv, 14, "永続：拠点の初期耐久 Lv%d（防壁HP+%d）" % [meta.level("wall"), 20 * meta.level("wall")])
+		pl.add_theme_color_override("font_color", PERM_COL)
+	cards.add_child(info)
 
 
 func _card_box(col: Color) -> PanelContainer:
