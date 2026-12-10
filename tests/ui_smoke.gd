@@ -23,7 +23,11 @@ func _init() -> void:
 				if g.area >= 1 and shot == 0:
 					shot = 1
 					await _shot(main, "dungeon")
-				await main._on_advance()
+				if g.pending_trap:
+					await _shot(main, "trap")
+					await main._on_trap(true)
+				else:
+					await main._on_advance(g.area % 2)
 			Game.Phase.EVENING:
 				if shot == 1:
 					shot = 2
@@ -47,6 +51,8 @@ func _init() -> void:
 
 
 func _shot(main, name: String) -> void:
+	if main.title != null:
+		main.title.visible = false
 	await process_frame
 	await process_frame
 	var img := root.get_texture().get_image()

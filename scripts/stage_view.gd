@@ -136,7 +136,16 @@ func _draw_day(font: Font, off: Vector2) -> void:
 		var col := Color(1, 0.9, 0.5) if here else Color(1, 1, 1, 0.55)
 		draw_string(font, Vector2(x0, CEIL_Y + 32), label, HORIZONTAL_ALIGNMENT_CENTER, aw, 22, col)
 		if a > game.area and game.phase == Game.Phase.DUNGEON:
-			draw_string(font, Vector2(x0, CEIL_Y + 58), "？", HORIZONTAL_ALIGNMENT_CENTER, aw, 20, Color(1, 1, 1, 0.35))
+			var ps: Array = game.get_paths() if a == game.area + 1 and not game.pending_trap else []
+			if ps.is_empty():
+				draw_string(font, Vector2(x0, CEIL_Y + 58), "？", HORIZONTAL_ALIGNMENT_CENTER, aw, 20, Color(1, 1, 1, 0.35))
+			else:
+				# 分かれ道：上が左の道、下が右の道
+				for k in ps.size():
+					var py := CEIL_Y + 62 + k * 34
+					var pc := Color(1, 0.6, 0.5) if ps[k].kind in ["battle", "treasure", "elite"] else Color(0.6, 0.9, 1)
+					draw_string(font, Vector2(x0 + 16, py), "%s %s" % [["左の道", "右の道"][k], game.path_text(ps[k])],
+						HORIZONTAL_ALIGNMENT_LEFT, aw - 24, 16, pc)
 		if game.left_unit != null and a == game.left_area:
 			draw_string(font, Vector2(x0, CEIL_Y + 80), "※%sが取り残されている" % game.left_unit.uname,
 				HORIZONTAL_ALIGNMENT_CENTER, aw, 16, Color(1, 0.6, 0.6))

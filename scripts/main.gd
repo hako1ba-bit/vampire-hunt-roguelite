@@ -647,9 +647,10 @@ func _hint() -> String:
 			return "次にやること：仲間・雇用・クラス強化を整えて「出発する」。今夜の予告も見ておこう"
 		Game.Phase.DUNGEON:
 			if busy:
-				return "オートで進行中。終わったら「進む」か「戻る」を選べる"
-			var best := game.minutes + (P.DEPTH - game.area) * P.MOVE_MIN + P.DEPTH * game.winch_min()
-			return "次にやること：「進む」か「戻る」か。戦闘なしでも最深部まで行って巻き上げると %s 着（＋マスター戦の時間）" % P.clock_text(best)
+				return "オートで戦闘中"
+			if game.pending_trap:
+				return "罠だ。時間をかけて解除するか、強行するか"
+			return "左右どちらの道へ進むか、戻るか"
 		Game.Phase.MASTER:
 			return "マスター戦（オート）：HPを30%まで削るとハープーンを撃ち込む"
 		Game.Phase.HARPOON, Game.Phase.WINCH:
@@ -883,12 +884,28 @@ func _on_depart() -> void:
 # 昼：討伐
 # ============================================================
 func _panel_dungeon() -> void:
-	var next := "最深部" if game.area + 1 >= P.DEPTH else "%dエリア目" % (game.area + 1)
+	if game.pending_trap:
+		_button("▶ 解除する（+%d分）" % P.TRAP_DISARM_MIN, _on_trap.bind(true))
+		_button("▶ 強行する（全員%dダメージ）" % P.TRAP_DAMAGE, _on_trap.bind(false))
+		return
 	var chance := int(P.LEFT_BEHIND_PER_AREA * game.area * 100)
 	if game.area > 0:
 		_button("◀ 戻る（取り残し%d%%）" % chance, _on_retreat)
 	_button("ログ", _open_log)
-	_button("▶ 進む（%sへ）" % next, _on_advance)
+	var ps := game.get_paths()
+	if ps.is_empty():
+		_button("▶ 進む（最深部へ）", _on_advance)
+		return
+	for k in ps.size():
+		_button("▶ %s：%s" % [["左", "右"][k], game.path_text(ps[k])], _on_advance.bind(k))
+
+
+func _on_trap(disarm: bool) -> void:
+	game.resolve_trap(disarm)
+	if not disarm:
+		stage.popup("-%d" % P.TRAP_DAMAGE, stage.party_anchor(), Color(1, 0.4, 0.4))
+		stage.shake = 6.0
+	await _after_battle_result(game.after_battle())
 
 
 func _on_retreat() -> void:
@@ -896,21 +913,22 @@ func _on_retreat() -> void:
 	refresh()
 
 
-func _on_advance() -> void:
+func _on_advance(path_index: int = 0) -> void:
 	_clear_panel()
 	_text("オートで進行中……", 18, Color(0.8, 0.8, 0.85))
 	busy = true
-	var r := game.advance()
+	var r := game.advance(path_index)
 	_update_top()
 	if r.has("rescued"):
 		stage.popup("救出！", stage.party_anchor(), Color(0.6, 1, 0.6))
 	match r.event:
-		"treasure":
-			stage.popup("+%dG" % int(r.money), stage.party_anchor(), Color(1, 0.9, 0.3))
-		"trap":
+		"rest":
+			stage.popup("回復", stage.party_anchor(), Color(0.5, 1, 0.5))
+		"trap_choice":
 			stage.popup("罠！", stage.party_anchor(), Color(1, 0.4, 0.4))
-			stage.shake = 6.0
-	await _wait(0.4)
+	if r.has("money"):
+		stage.popup("+%dG" % int(r.money), stage.party_anchor() + Vector2(0, -40), Color(1, 0.9, 0.3))
+	await _wait(0.5)
 	if r.event == "battle":
 		await _run_battle()
 		var res := game.after_battle()
@@ -920,10 +938,10 @@ func _on_advance() -> void:
 		await _wait(0.4)
 		await _run_master()
 		return
-	if game.alive_party().is_empty():
-		await _after_battle_result(game.after_battle())
+	if r.event == "trap_choice":
+		refresh()
 		return
-	refresh()
+	await _after_battle_result(game.after_battle())
 
 
 func _run_battle() -> void:
@@ -931,7 +949,7 @@ func _run_battle() -> void:
 		var acts := game.combat_round()
 		_show_acts(acts)
 		_update_top()
-		await _wait(0.45)
+		await _wait(0.9)
 
 
 func _show_acts(acts: Array) -> void:
@@ -976,7 +994,7 @@ func _run_master() -> void:
 		var acts := game.combat_round()
 		_show_acts(acts)
 		_update_top()
-		await _wait(0.3)
+		await _wait(0.6)
 	await _after_battle_result(game.after_battle())
 
 

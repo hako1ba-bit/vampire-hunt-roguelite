@@ -262,6 +262,8 @@ func depart() -> String:
 	phase = Phase.DUNGEON
 	minutes = 0
 	area = 0
+	paths_key = ""
+	pending_trap = false
 	say("07:00 根城に侵入した。")
 	return ""
 
@@ -280,10 +282,103 @@ func is_sunset() -> bool:
 	return minutes >= P.DAY_MINUTES
 
 
-## 1エリア進む。結果 {event, ...}
-func advance() -> Dictionary:
+## 次のエリアへの道（2本）。最深部の手前では空。
+var paths: Array = []
+var paths_key := ""
+var pending_trap := false      # 罠の前で「解除／強行」を選ぶ途中
+
+
+func get_paths() -> Array:
+	if phase != Phase.DUNGEON or area + 1 >= P.DEPTH:
+		return []
+	var key := "%d-%d" % [day, area]
+	if key == paths_key:
+		return paths
+	paths_key = key
+	paths = [_make_path("battle")]
+	var w := P.PATH_B_WEIGHTS.duplicate()
+	var hurt := false
+	for u in alive_party():
+		if u.hp < u.max_hp:
+			hurt = true
+	if not hurt:
+		w.erase("rest")
+	var total := 0
+	for k in w:
+		total += int(w[k])
+	var r := rng.randi_range(1, total)
+	var pick := "quiet"
+	for k in w:
+		r -= int(w[k])
+		if r <= 0:
+			pick = k
+			break
+	paths.append(_make_path(pick))
+	# 左右はランダム
+	if rng.randf() < 0.5:
+		paths.reverse()
+	return paths
+
+
+func _make_path(kind: String) -> Dictionary:
+	var p := {"kind": kind, "enemies": [], "money": 0, "extra": 0}
+	match kind:
+		"battle":
+			p.enemies = _make_enemies()
+		"elite":
+			p.enemies = _make_enemies(P.ELITE_MULT)
+			p.money = P.ELITE_MONEY
+		"treasure":
+			p.money = rng.randi_range(25, 45)
+			var keys: Array = P.ENEMIES.keys()
+			for i in rng.randi_range(1, 2):
+				p.enemies.append(_enemy(keys[rng.randi_range(0, keys.size() - 1)]))
+		"quiet":
+			p.extra = P.QUIET_EXTRA_MIN
+		"rest":
+			p.extra = P.REST_EXTRA_MIN
+	return p
+
+
+func enemy_names(list: Array) -> String:
+	var count := {}
+	var order: Array = []
+	for e in list:
+		if not count.has(e.name):
+			count[e.name] = 0
+			order.append(e.name)
+		count[e.name] += 1
+	var out: Array = []
+	for n in order:
+		out.append(n if count[n] == 1 else "%s×%d" % [n, count[n]])
+	return "・".join(out)
+
+
+## 道の短い説明（ボタン用）
+func path_text(p: Dictionary) -> String:
+	match p.kind:
+		"battle":
+			return "敵：%s" % enemy_names(p.enemies)
+		"elite":
+			return "強敵の群れ +%dG（%s）" % [p.money, enemy_names(p.enemies)]
+		"treasure":
+			return "宝箱 %dG（見張り：%s）" % [p.money, enemy_names(p.enemies)]
+		"quiet":
+			return "回り道（戦闘なし・+%d分）" % p.extra
+		"rest":
+			return "休憩所（回復%d%%・+%d分）" % [int(P.REST_HEAL * 100), p.extra]
+		"trap":
+			return "近道（移動%d分・罠あり）" % P.TRAP_MOVE_MIN
+	return "?"
+
+
+## 1エリア進む。path_index は get_paths() の番号。結果 {event, ...}
+func advance(path_index: int = 0) -> Dictionary:
+	var ps := get_paths()
+	var p: Dictionary = ps[clampi(path_index, 0, ps.size() - 1)] if not ps.is_empty() else {}
+	paths_key = ""
 	area += 1
-	minutes += P.MOVE_MIN
+	minutes += P.TRAP_MOVE_MIN if p.get("kind", "") == "trap" else P.MOVE_MIN
 	var res := {"event": "nothing"}
 	if left_unit != null and area >= left_area:
 		left_unit.hp = max(1, left_unit.max_hp / 2)
@@ -302,56 +397,69 @@ func advance() -> Dictionary:
 		say("%s 最深部。マスターがいる！（HP %d/%d）" % [P.clock_text(minutes), master.hp, master.max_hp])
 		res["event"] = "master"
 		return res
-	var ev := _roll_event()
-	res["event"] = ev
-	match ev:
+	var head := "%s %dエリア目：" % [P.clock_text(minutes), area]
+	match p.get("kind", "quiet"):
 		"battle":
-			enemies = _make_enemies()
+			enemies = p.enemies
 			battle_round = 0
-			var names: Array = []
-			for e in enemies:
-				names.append(e.name)
-			say("%s %dエリア目：敵だ！（%s）" % [P.clock_text(minutes), area, "・".join(names)])
-		"treasure":
-			var m := rng.randi_range(15, 35)
-			money += m
-			res["money"] = m
-			say("%s %dエリア目：宝箱。%dゴールド手に入れた。" % [P.clock_text(minutes), area, m])
-		"trap":
+			res["event"] = "battle"
+			say(head + "敵だ！（%s）" % enemy_names(enemies))
+		"treasure", "elite":
+			enemies = p.enemies
+			battle_round = 0
+			money += int(p.money)
+			res["event"] = "battle"
+			res["money"] = p.money
+			if p.kind == "elite":
+				say(head + "強敵の群れだ！（%s）稼ぎ%dゴールド" % [enemy_names(enemies), p.money])
+			else:
+				say(head + "宝箱で%dゴールド！見張りが来る（%s）" % [p.money, enemy_names(enemies)])
+		"rest":
+			minutes += int(p.extra)
 			for u in alive_party():
-				u.hp -= P.TRAP_DAMAGE
-				if u.hp <= 0:
-					_kill(u)
-			say("%s %dエリア目：罠だ！全員に%dダメージ。" % [P.clock_text(minutes), area, P.TRAP_DAMAGE])
+				u.hp = mini(u.max_hp, u.hp + int(ceil(u.max_hp * P.REST_HEAL)))
+			res["event"] = "rest"
+			say(head + "休憩所でひと息。全員が回復した。")
+		"trap":
+			pending_trap = true
+			res["event"] = "trap_choice"
+			say(head + "罠が仕掛けてある。解除する？強行する？")
 		_:
-			say("%s %dエリア目：何もない。" % [P.clock_text(minutes), area])
+			minutes += int(p.get("extra", 0))
+			say(head + "回り道を静かに抜けた。")
 	return res
 
 
-func _roll_event() -> String:
-	var total := 0
-	for k in P.AREA_EVENTS:
-		total += int(P.AREA_EVENTS[k])
-	var r := rng.randi_range(1, total)
-	for k in P.AREA_EVENTS:
-		r -= int(P.AREA_EVENTS[k])
-		if r <= 0:
-			return k
-	return "nothing"
+## 罠の選択。disarm=true なら時間を使って解除、false なら全員がダメージ。
+func resolve_trap(disarm: bool) -> void:
+	pending_trap = false
+	if disarm:
+		minutes += P.TRAP_DISARM_MIN
+		say("罠を解除した（+%d分）。" % P.TRAP_DISARM_MIN)
+		return
+	for u in alive_party():
+		u.hp -= P.TRAP_DAMAGE
+		if u.hp <= 0:
+			_kill(u)
+	say("強行突破！全員に%dダメージ。" % P.TRAP_DAMAGE)
 
 
-func _make_enemies() -> Array:
+func _enemy(t: String) -> Dictionary:
+	var d: Dictionary = P.ENEMIES[t]
+	return {"type": t, "name": d.name, "hp": int(d.hp), "max_hp": int(d.hp),
+		"atk": int(d.atk), "def": int(d.def)}
+
+
+func _make_enemies(mult: float = 1.0) -> Array:
 	# 1エリアの敵HP合計（日ごとに10%減る）に届くまで敵を足す
-	var target := P.AREA_ENEMY_HP * pow(1.0 - P.ENEMY_DECAY, day - 1)
+	var target := P.AREA_ENEMY_HP * pow(1.0 - P.ENEMY_DECAY, day - 1) * mult
 	var list: Array = []
 	var sum := 0.0
 	var keys: Array = P.ENEMIES.keys()
-	while sum < target - 5.0 and list.size() < 4:
+	while sum < target - 5.0 and list.size() < (4 if mult <= 1.0 else 5):
 		var t: String = keys[rng.randi_range(0, keys.size() - 1)]
-		var d: Dictionary = P.ENEMIES[t]
-		list.append({"type": t, "name": d.name, "hp": int(d.hp), "max_hp": int(d.hp),
-			"atk": int(d.atk), "def": int(d.def)})
-		sum += float(d.hp)
+		list.append(_enemy(t))
+		sum += float(P.ENEMIES[t].hp)
 	return list
 
 
@@ -419,7 +527,27 @@ func combat_round() -> Array:
 	if phase == Phase.MASTER:
 		master_damage = int(master.max_hp) - int(master.hp)
 	battle_round += 1
+	_say_round(acts)
 	return acts
+
+
+## 1ラウンドの結果を1行にまとめてログへ
+func _say_round(acts: Array) -> void:
+	var ours: Array = []
+	var theirs: Array = []
+	for a in acts:
+		match a.kind:
+			"hit":
+				ours.append("%s→%s %d%s%s" % [a.from.uname, a.to.name, a.dmg,
+					"弱点" if a.weak else "", "撃破" if a.killed else ""])
+			"heal":
+				ours.append("%s回復+%d" % [a.to.uname, a.dmg])
+			"enemy_hit":
+				theirs.append("%s-%d" % [a.to.uname, a.dmg])
+	var line := "R%d %s" % [battle_round, " / ".join(ours)]
+	if not theirs.is_empty():
+		line += " ｜被弾 " + " ".join(theirs)
+	say(line)
 
 
 func _pick_target(u: Unit):

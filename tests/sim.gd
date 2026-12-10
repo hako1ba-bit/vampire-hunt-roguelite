@@ -23,8 +23,11 @@ func _init() -> void:
 					if g.minutes + est > P.DAY_MINUTES + 120 and g.area > 0 and g.master_damage == 0:
 						g.retreat()
 					else:
-						var r := g.advance()
-						if r.event == "battle":
+						var r := g.advance(_pick_path(g))
+						if r.event == "trap_choice":
+							g.resolve_trap(_low_hp(g))
+							g.after_battle()
+						elif r.event == "battle":
 							while not g.battle_over():
 								g.combat_round()
 							g.after_battle()
@@ -95,3 +98,36 @@ func _evening(g: Game) -> void:
 		if P.FACILITIES[f].counter == best and g.money >= g.fac_cost(f) + 20:
 			g.fac_up(f)
 	g.repair()
+
+
+func _low_hp(g: Game) -> bool:
+	for u in g.alive_party():
+		if u.hp <= u.max_hp / 2:
+			return true
+	return false
+
+
+## 道の選び方：弱っていれば休憩所／戦闘なし、元気なら宝箱か戦闘
+func _pick_path(g: Game) -> int:
+	var ps := g.get_paths()
+	if ps.is_empty():
+		return 0
+	var best := 0
+	var best_v := -999.0
+	for k in ps.size():
+		var v := 0.0
+		match ps[k].kind:
+			"rest":
+				v = 3.0 if _low_hp(g) else -1.0
+			"quiet", "trap":
+				v = 1.0 if _low_hp(g) else -0.5
+			"treasure":
+				v = 0.5 if _low_hp(g) else 2.0
+			"battle":
+				v = -1.0 if _low_hp(g) else 1.0
+			"elite":
+				v = -2.0 if _low_hp(g) else 0.8
+		if v > best_v:
+			best_v = v
+			best = k
+	return best

@@ -31,8 +31,16 @@ const DETACH_BASE := 0.30         # 巻き上げ中にワイヤーが外れる�
 const DETACH_PER_MEMBER := 0.08   # 生きている仲間1人ごとに下がる分
 const DETACH_RECOVER := 0.45      # 外れたときマスターが戻るHP割合
 const MASTER_ATK := 4             # ＋日数
+# エリア間の道（左右どちらかは必ず戦闘、もう片方はこの中から）
+const PATH_B_WEIGHTS := {"elite": 30, "treasure": 20, "quiet": 20, "rest": 15, "trap": 15}
+const ELITE_MULT := 1.6         # 強敵の群れの敵HP倍率
+const ELITE_MONEY := 30         # 強敵の群れの上乗せゴールド
+const QUIET_EXTRA_MIN := 30     # 回り道で余計にかかる時間
+const REST_EXTRA_MIN := 40      # 休憩所で使う時間
+const REST_HEAL := 0.25         # 休憩所の回復（最大HPの割合）
+const TRAP_MOVE_MIN := 15       # 罠のある近道の移動時間
+const TRAP_DISARM_MIN := 20     # 罠を解除する時間
 const TRAP_DAMAGE := 8
-const AREA_EVENTS := {"battle": 60, "treasure": 15, "trap": 10, "nothing": 15}
 
 # 夜の防衛
 const NIGHT_POWER := 50.0         # 初日の軍団の強さ
