@@ -1,0 +1,588 @@
+class_name Game
+extends RefCounted
+## ゲームの状態とルール。画面（main.gd）はここを呼んで結果を表示するだけ。
+
+enum Phase { MORNING, DUNGEON, MASTER, HARPOON, WINCH, EVENING, NIGHT, CLEAR, GAMEOVER }
+
+var rng := RandomNumberGenerator.new()
+var phase := Phase.MORNING
+var day := 1
+var minutes := 0               # 07:00からの経過分
+var money := P.START_MONEY
+var roster: Array[Unit] = []   # 拠点にいる隊員（控え含む）
+var party: Array[Unit] = []    # 今日連れて行く仲間
+var class_lv := {"attacker": 1, "shooter": 1, "priest": 1}
+var tavern: Array = []         # [{unit, cost}]
+var area := 0                  # 0 = 入口、DEPTH = マスターの部屋
+var enemies: Array = []        # 戦闘中の敵 [{type,name,hp,max_hp,atk,def}]
+var master_damage := 0         # マスターに与えたダメージ（翌日は半分回復）
+var master: Dictionary = {}
+var kills_today := 0
+var log_lines: Array[String] = []
+var gameover_reason := ""
+
+# 取り残された隊員
+var left_unit: Unit = null
+var left_area := 0
+var left_day := 0
+
+# 拠点
+var fac_lv := {"wall": 1, "tower": 0, "ward": 0}
+var wall_hp := P.WALL_HP
+var breaches := 0
+var forecast := {}             # 今夜の軍団の内訳 {type: 割合}
+var night_report: Dictionary = {}
+
+
+func _init(seed_value: int = -1) -> void:
+	if seed_value >= 0:
+		rng.seed = seed_value
+	else:
+		rng.randomize()
+
+
+func say(t: String) -> void:
+	log_lines.append(t)
+
+
+# ============================================================
+# ラン開始・朝
+# ============================================================
+func new_run() -> void:
+	roster.clear()
+	roster.append(Unit.create(_pick_name(), "attacker", 1))
+	roster.append(Unit.create(_pick_name(), "shooter", 1))
+	start_morning()
+
+
+func start_morning() -> void:
+	phase = Phase.MORNING
+	minutes = 0
+	area = 0
+	kills_today = 0
+	for u in roster:
+		u.hp = u.max_hp
+	# マスター：前日に削った分は半分回復＋毎日HP増加
+	master_damage = int(master_damage * (1.0 - P.HEAL_BACK))
+	_roll_tavern()
+	_roll_forecast()
+	party.clear()
+	for u in roster:
+		if party.size() < P.PARTY_SIZE:
+			party.append(u)
+	say("―― %d日目の朝（規定日数 %d日）――" % [day, P.DAY_LIMIT])
+	if left_unit != null:
+		say("%sが根城の%dエリア目付近に取り残されている。今日のうちに救出しよう。" % [left_unit.uname, left_area])
+
+
+func master_max_hp() -> int:
+	return P.MASTER_HP + P.MASTER_HP_PER_DAY * (day - 1)
+
+
+func _pick_name() -> String:
+	var used := {}
+	for u in roster:
+		used[u.uname] = true
+	var pool: Array = []
+	for n in P.NAMES:
+		if not used.has(n):
+			pool.append(n)
+	if pool.is_empty():
+		return "名無し%d" % rng.randi_range(1, 99)
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
+func _roll_tavern() -> void:
+	tavern.clear()
+	var keys: Array = P.CLASSES.keys()
+	for i in range(3):
+		var c: String = keys[rng.randi_range(0, keys.size() - 1)]
+		var lv := 1 if rng.randf() < 0.7 else 2
+		tavern.append({"unit": Unit.create(_pick_name(), c, lv), "cost": int(P.CLASSES[c].cost) * lv})
+	# 無料の傭兵は毎朝1人、Lv1・クラスはランダム
+	var fc: String = keys[rng.randi_range(0, keys.size() - 1)]
+	tavern.append({"unit": Unit.create(_pick_name(), fc, 1), "cost": 0})
+
+
+func hire(i: int) -> String:
+	if i < 0 or i >= tavern.size():
+		return ""
+	var t: Dictionary = tavern[i]
+	if roster.size() + (1 if left_unit != null else 0) >= P.ROSTER_MAX:
+		return "宿舎がいっぱい（上限%d人）" % P.ROSTER_MAX
+	if money < int(t.cost):
+		return "お金が足りない"
+	money -= int(t.cost)
+	var u: Unit = t.unit
+	roster.append(u)
+	tavern.remove_at(i)
+	if party.size() < P.PARTY_SIZE:
+		party.append(u)
+	say("%sを雇った。" % u.label())
+	return ""
+
+
+func dismiss(u: Unit) -> void:
+	roster.erase(u)
+	party.erase(u)
+	say("%sを解雇した。" % u.uname)
+
+
+func toggle_party(u: Unit) -> void:
+	if party.has(u):
+		party.erase(u)
+	elif party.size() < P.PARTY_SIZE:
+		party.append(u)
+
+
+func class_up_cost(c: String) -> int:
+	return P.CLASS_UP_COST * int(class_lv[c])
+
+
+func class_up(c: String) -> String:
+	if int(class_lv[c]) >= P.CLASS_LV_MAX:
+		return "上限"
+	var cost := class_up_cost(c)
+	if money < cost:
+		return "お金が足りない"
+	money -= cost
+	class_lv[c] = int(class_lv[c]) + 1
+	say("%sのクラス強化 Lv%d（攻撃力 %d）" % [P.CLASSES[c].name, class_lv[c], attack_of_class(c)])
+	return ""
+
+
+func attack_of_class(c: String) -> int:
+	return int(P.CLASSES[c].atk) + (int(class_lv[c]) - 1) * P.CLASS_LV_ATK
+
+
+func _roll_forecast() -> void:
+	var w := {"bat": rng.randf_range(0.5, 1.5), "werewolf": rng.randf_range(0.5, 1.5),
+		"servant": rng.randf_range(0.5, 1.5)}
+	# 1種類を目立たせて予告を読みやすくする
+	var keys: Array = w.keys()
+	var big: String = keys[rng.randi_range(0, keys.size() - 1)]
+	w[big] = float(w[big]) + 1.2
+	var total := 0.0
+	for k in w:
+		total += float(w[k])
+	forecast.clear()
+	for k in w:
+		forecast[k] = float(w[k]) / total
+
+
+func forecast_text() -> String:
+	var best := ""
+	var bv := 0.0
+	for k in forecast:
+		if float(forecast[k]) > bv:
+			bv = float(forecast[k])
+			best = k
+	return "今夜は%sが多い（%d%%）" % [P.ENEMIES[best].name, int(bv * 100)]
+
+
+# ============================================================
+# 昼の討伐
+# ============================================================
+func alive_party() -> Array[Unit]:
+	var a: Array[Unit] = []
+	for u in party:
+		if u.alive:
+			a.append(u)
+	return a
+
+
+func depart() -> String:
+	if party.is_empty():
+		return "仲間を1人以上選んで"
+	phase = Phase.DUNGEON
+	minutes = 0
+	area = 0
+	say("07:00 根城に侵入した。")
+	return ""
+
+
+func time_left() -> int:
+	return P.DAY_MINUTES - minutes
+
+
+## 今マスターを巻き上げ始めたら必要な時間
+func winch_needed() -> int:
+	var d := area if phase in [Phase.WINCH, Phase.HARPOON, Phase.MASTER] else P.DEPTH
+	return d * P.WINCH_MIN
+
+
+func is_sunset() -> bool:
+	return minutes >= P.DAY_MINUTES
+
+
+## 1エリア進む。結果 {event, ...}
+func advance() -> Dictionary:
+	area += 1
+	minutes += P.MOVE_MIN
+	var res := {"event": "nothing"}
+	if left_unit != null and area >= left_area:
+		left_unit.hp = max(1, left_unit.max_hp / 2)
+		left_unit.alive = true
+		roster.append(left_unit)
+		say("%sを救出した！（拠点に戻る）" % left_unit.uname)
+		res["rescued"] = left_unit.uname
+		left_unit = null
+	if area >= P.DEPTH:
+		phase = Phase.MASTER
+		master = {"type": "master", "name": "マスター", "max_hp": master_max_hp(),
+			"hp": master_max_hp() - master_damage, "atk": P.MASTER_ATK + day, "def": 0}
+		enemies = [master]
+		say("%s 最深部。マスターがいる！（HP %d/%d）" % [P.clock_text(minutes), master.hp, master.max_hp])
+		res["event"] = "master"
+		return res
+	var ev := _roll_event()
+	res["event"] = ev
+	match ev:
+		"battle":
+			enemies = _make_enemies()
+			var names: Array = []
+			for e in enemies:
+				names.append(e.name)
+			say("%s %dエリア目：敵だ！（%s）" % [P.clock_text(minutes), area, "・".join(names)])
+		"treasure":
+			var m := rng.randi_range(15, 35)
+			money += m
+			res["money"] = m
+			say("%s %dエリア目：宝箱。%dゴールド手に入れた。" % [P.clock_text(minutes), area, m])
+		"trap":
+			for u in alive_party():
+				u.hp -= P.TRAP_DAMAGE
+				if u.hp <= 0:
+					_kill(u)
+			say("%s %dエリア目：罠だ！全員に%dダメージ。" % [P.clock_text(minutes), area, P.TRAP_DAMAGE])
+		_:
+			say("%s %dエリア目：何もない。" % [P.clock_text(minutes), area])
+	return res
+
+
+func _roll_event() -> String:
+	var total := 0
+	for k in P.AREA_EVENTS:
+		total += int(P.AREA_EVENTS[k])
+	var r := rng.randi_range(1, total)
+	for k in P.AREA_EVENTS:
+		r -= int(P.AREA_EVENTS[k])
+		if r <= 0:
+			return k
+	return "nothing"
+
+
+func _make_enemies() -> Array:
+	# 1エリアの敵HP合計（日ごとに10%減る）に届くまで敵を足す
+	var target := P.AREA_ENEMY_HP * pow(1.0 - P.ENEMY_DECAY, day - 1)
+	var list: Array = []
+	var sum := 0.0
+	var keys: Array = P.ENEMIES.keys()
+	while sum < target - 5.0 and list.size() < 4:
+		var t: String = keys[rng.randi_range(0, keys.size() - 1)]
+		var d: Dictionary = P.ENEMIES[t]
+		list.append({"type": t, "name": d.name, "hp": int(d.hp), "max_hp": int(d.hp),
+			"atk": int(d.atk), "def": int(d.def)})
+		sum += float(d.hp)
+	return list
+
+
+func alive_enemies() -> Array:
+	var a: Array = []
+	for e in enemies:
+		if int(e.hp) > 0:
+			a.append(e)
+	return a
+
+
+## 戦闘を1ラウンド進める。行動のリストを返す。
+func combat_round() -> Array:
+	var acts: Array = []
+	minutes += P.ROUND_MIN
+	for u in alive_party():
+		var tgt = _pick_target(u)
+		if tgt == null:
+			break
+		var weak: bool = P.CLASSES[u.cls].weak == tgt.type
+		var dmg := maxf(1.0, attack_of_class(u.cls) - float(tgt.def) * 0.5)
+		if weak:
+			dmg *= P.WEAK_MULT
+		var di := int(round(dmg))
+		if tgt.type == "master":
+			# マスターは日光でしか倒せない
+			di = mini(di, int(tgt.hp) - 1)
+		tgt.hp = int(tgt.hp) - di
+		var act := {"kind": "hit", "from": u, "to": tgt, "dmg": di, "weak": weak, "killed": false}
+		if tgt.type != "master" and int(tgt.hp) <= 0:
+			act.killed = true
+			_on_enemy_killed(tgt)
+		acts.append(act)
+	# プリーストの回復
+	for u in alive_party():
+		var heal := int(P.CLASSES[u.cls].get("heal", 0))
+		if heal <= 0:
+			continue
+		var low: Unit = null
+		for v in alive_party():
+			if v.hp < v.max_hp and (low == null or float(v.hp) / v.max_hp < float(low.hp) / low.max_hp):
+				low = v
+		if low != null:
+			low.hp = mini(low.max_hp, low.hp + heal)
+			acts.append({"kind": "heal", "from": u, "to": low, "dmg": heal})
+	# 敵の攻撃
+	for e in alive_enemies():
+		var ap := alive_party()
+		if ap.is_empty():
+			break
+		var t: Unit = ap[rng.randi_range(0, ap.size() - 1)]
+		var d := int(round(maxf(1.0, float(e.atk) - t.defense * 0.5)))
+		t.hp -= d
+		var act := {"kind": "enemy_hit", "from": e, "to": t, "dmg": d, "killed": false}
+		if t.hp <= 0:
+			act.killed = true
+			_kill(t)
+		acts.append(act)
+	if phase == Phase.MASTER:
+		master_damage = int(master.max_hp) - int(master.hp)
+	return acts
+
+
+func _pick_target(u: Unit):
+	var weak_type: String = P.CLASSES[u.cls].weak
+	var best = null
+	for e in alive_enemies():
+		if e.type == weak_type:
+			return e
+		if best == null or int(e.hp) < int(best.hp):
+			best = e
+	return best
+
+
+func _on_enemy_killed(e: Dictionary) -> void:
+	var d: Dictionary = P.ENEMIES[e.type]
+	money += int(d.money)
+	kills_today += 1
+	for u in alive_party():
+		if u.gain_xp(int(d.xp)):
+			say("%sがLv%dに上がった！" % [u.uname, u.level])
+
+
+func _kill(u: Unit) -> void:
+	u.hp = 0
+	u.alive = false
+	roster.erase(u)
+	say("%sが倒れた……（死亡）" % u.uname)
+
+
+func battle_over() -> bool:
+	return alive_enemies().is_empty() or alive_party().is_empty() or is_sunset()
+
+
+func master_weakened() -> bool:
+	return int(master.hp) <= int(floor(float(master.max_hp) * P.WEAK_LINE))
+
+
+func master_fight_over() -> bool:
+	return master_weakened() or alive_party().is_empty() or is_sunset()
+
+
+## 戦闘後の後片付け。全滅や日没ならその日の討伐は終わり。
+func after_battle() -> String:
+	if alive_party().is_empty():
+		say("仲間が全滅した。隊長だけが拠点に帰還する。")
+		_end_day_in_dungeon(false)
+		return "wipe"
+	if is_sunset():
+		_sunset()
+		return "sunset"
+	if phase == Phase.MASTER and master_weakened():
+		phase = Phase.HARPOON
+		say("%s マスターが弱った！ハープーンを撃ち込む！" % P.clock_text(minutes))
+		return "harpoon"
+	enemies.clear()
+	return ""
+
+
+func start_winch() -> void:
+	phase = Phase.WINCH
+	say("命中！ウィンチで巻き上げ開始（入口まで%dエリア、%d分）" % [area, winch_needed()])
+
+
+## 巻き上げを1エリア進める。"clear" / "detach" / "sunset" / ""
+func winch_step() -> String:
+	minutes += P.WINCH_MIN
+	area -= 1
+	if is_sunset() and area > 0:
+		_sunset()
+		return "sunset"
+	if area <= 0:
+		phase = Phase.CLEAR
+		say("%s 入口の外へ引きずり出した！マスターは日光で燃え尽きた。" % P.clock_text(minutes))
+		return "clear"
+	var chance := maxf(0.05, P.DETACH_BASE - P.DETACH_PER_MEMBER * alive_party().size())
+	if rng.randf() < chance:
+		master.hp = int(float(master.max_hp) * P.DETACH_RECOVER)
+		master_damage = int(master.max_hp) - int(master.hp)
+		phase = Phase.MASTER
+		enemies = [master]
+		say("%s %dエリア目でマスターが暴れてワイヤーが外れた！弱らせ直しだ。" % [P.clock_text(minutes), area])
+		return "detach"
+	say("%s %dエリア目まで巻き上げた。" % [P.clock_text(minutes), area])
+	return ""
+
+
+func retreat() -> void:
+	say("%s 拠点に戻る。" % P.clock_text(minutes))
+	_end_day_in_dungeon(true)
+
+
+func _sunset() -> void:
+	say("19:00 日が沈んだ！急いで撤退する。")
+	if phase in [Phase.MASTER, Phase.WINCH, Phase.HARPOON]:
+		say("マスターを取り逃がした。削ったダメージは明日半分回復する。")
+	_end_day_in_dungeon(true)
+
+
+func _end_day_in_dungeon(can_leave_behind: bool) -> void:
+	if can_leave_behind and left_unit == null:
+		var ap := alive_party()
+		var chance := P.LEFT_BEHIND_PER_AREA * area
+		if ap.size() > 0 and rng.randf() < chance:
+			var u: Unit = ap[rng.randi_range(0, ap.size() - 1)]
+			left_unit = u
+			left_area = maxi(1, area)
+			left_day = day
+			roster.erase(u)
+			say("撤退の混乱で%sが%dエリア目に取り残された！明日救出に行ける。" % [u.uname, left_area])
+	area = 0
+	enemies.clear()
+	for u in party.duplicate():
+		if not u.alive:
+			party.erase(u)
+	start_evening()
+
+
+# ============================================================
+# 夕方・夜
+# ============================================================
+func start_evening() -> void:
+	phase = Phase.EVENING
+	say("―― 夕方：拠点を強化する ――")
+
+
+func wall_max() -> int:
+	return P.WALL_HP + P.WALL_HP_PER_LV * (int(fac_lv.wall) - 1)
+
+
+func repair_cost() -> int:
+	return int(ceil(float(wall_max() - wall_hp) / P.REPAIR_HP_PER_MONEY))
+
+
+func repair() -> String:
+	var need := repair_cost()
+	if need <= 0:
+		return "修復の必要なし"
+	var pay := mini(need, money)
+	if pay <= 0:
+		return "お金が足りない"
+	money -= pay
+	wall_hp = mini(wall_max(), wall_hp + pay * P.REPAIR_HP_PER_MONEY)
+	say("防壁を修復した（HP %d/%d）" % [wall_hp, wall_max()])
+	return ""
+
+
+func fac_cost(f: String) -> int:
+	return 30 * (int(fac_lv[f]) + 1)
+
+
+func fac_up(f: String) -> String:
+	if int(fac_lv[f]) >= 5:
+		return "上限"
+	var cost := fac_cost(f)
+	if money < cost:
+		return "お金が足りない"
+	money -= cost
+	fac_lv[f] = int(fac_lv[f]) + 1
+	if f == "wall":
+		wall_hp += P.WALL_HP_PER_LV
+	say("%sを強化した（Lv%d）" % [P.FACILITIES[f].name, fac_lv[f]])
+	return ""
+
+
+func _counter_rate(t: String) -> float:
+	for f in P.FACILITIES:
+		if P.FACILITIES[f].counter == t:
+			return minf(0.9, float(P.FACILITIES[f].per_lv) * int(fac_lv[f]))
+	return 0.0
+
+
+## 夜を計算する。結果はnight_reportに入る。
+func run_night() -> Dictionary:
+	phase = Phase.NIGHT
+	var power := P.NIGHT_POWER + P.NIGHT_POWER_PER_DAY * (day - 1)
+	var weaken := minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * kills_today)
+	power *= 1.0 - weaken
+	var per_type := {}
+	for t in forecast:
+		per_type[t] = power * float(forecast[t])
+	# ウェーブごとの出し方（割合）
+	var wave_mix := [
+		{"label": "19:00〜23:00", "bat": 0.6, "werewolf": 0.2, "servant": 0.2},
+		{"label": "23:00〜03:00", "bat": 0.2, "werewolf": 0.6, "servant": 0.3},
+		{"label": "03:00〜07:00", "bat": 0.2, "werewolf": 0.2, "servant": 0.5},
+	]
+	var waves: Array = []
+	var earned := 0
+	var breached := false
+	var wall_before := wall_hp
+	for w in wave_mix:
+		var wr := {"label": w.label, "types": {}, "damage": 0, "breach": false}
+		for t in per_type:
+			var p := float(per_type[t]) * float(w[t])
+			var blocked := p * _counter_rate(t)
+			var leak := p - blocked
+			earned += int(round(blocked * 1.0))
+			wr.types[t] = {"power": p, "blocked": blocked, "leak": leak}
+			wr.damage = int(wr.damage) + int(round(leak))
+		wall_hp -= int(wr.damage)
+		if wall_hp <= 0:
+			wall_hp = 0
+			wr.breach = true
+			breached = true
+		if not wr.breach:
+			earned += 10  # ウェーブを守り切った報酬
+		waves.append(wr)
+		if breached:
+			break
+	money += earned
+	if breached:
+		breaches += 1
+	night_report = {"power": power, "weaken": weaken, "waves": waves, "earned": earned,
+		"breached": breached, "wall_before": wall_before, "wall_after": wall_hp}
+	return night_report
+
+
+## 夜が明けた後の処理。"gameover" / ""
+func finish_night() -> String:
+	var r := night_report
+	if r.breached:
+		say("拠点を突破された！（%d/%d回目）その時点で朝が来て軍団は撤退した。" % [breaches, P.BREACH_LIMIT])
+	else:
+		say("夜を守り切った。")
+	say("防衛で%dゴールド稼いだ。防壁HP %d/%d" % [r.earned, wall_hp, wall_max()])
+	if breaches >= P.BREACH_LIMIT:
+		gameover_reason = "同じステージで拠点を%d回突破された" % P.BREACH_LIMIT
+		phase = Phase.GAMEOVER
+		return "gameover"
+	if left_unit != null and left_day < day:
+		say("%sは間に合わず、眷属にされてしまった……" % left_unit.uname)
+		left_unit = null
+	elif left_unit != null:
+		pass
+	day += 1
+	if day > P.DAY_LIMIT:
+		gameover_reason = "規定日数（%d日）を過ぎ、マスターが覚醒した" % P.DAY_LIMIT
+		phase = Phase.GAMEOVER
+		return "gameover"
+	start_morning()
+	return ""

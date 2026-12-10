@@ -1,0 +1,76 @@
+class_name P
+extends RefCounted
+## 数値はすべて叩き台。試算シート「パラメータ」の値をそのまま入れてある。
+## 遊びながらここを書き換えて調整する。
+
+# --- 試算シートの値 ---
+const DAY_MINUTES := 720          # 昼の長さ（07:00〜19:00）
+const MOVE_MIN := 30              # 1エリアの移動
+const ROUND_MIN := 10             # 戦闘1ラウンドの時間
+const WINCH_MIN := 30             # 巻き上げ（1エリアあたり）
+const DEPTH := 5                  # 根城の深さ（マスターは一番奥）
+const DAY_LIMIT := 5              # 規定日数
+const AREA_ENEMY_HP := 100.0      # 1エリアの敵HP合計（初日）
+const ENEMY_DECAY := 0.10         # 敵の減り方（1日ごと）
+const WEAK_MULT := 1.5            # 弱点倍率
+const MASTER_HP := 800            # マスターの初期HP
+const MASTER_HP_PER_DAY := 60     # マスターの毎日のHP増加
+const WEAK_LINE := 0.30           # 弱体ライン（これを切るとハープーン）
+const HEAL_BACK := 0.5            # 削った分の回復率（再戦時）
+const PARTY_SIZE := 2             # 連れて行く仲間の人数
+const CLASS_LV_ATK := 3           # クラス強化1段階あたりの攻撃力
+const CLASS_LV_MAX := 5           # クラス強化の上限
+
+# --- 最小版で追加した叩き台 ---
+const START_MONEY := 100
+const ROSTER_MAX := 5             # 控えを含めた隊員の上限（宿泊施設）
+const CLASS_UP_COST := 40         # × 現在のLv
+const LEFT_BEHIND_PER_AREA := 0.06  # 撤退時の取り残し確率（エリアごと）
+const DETACH_BASE := 0.30         # 巻き上げ中にワイヤーが外れる確率（基本）
+const DETACH_PER_MEMBER := 0.08   # 生きている仲間1人ごとに下がる分
+const DETACH_RECOVER := 0.45      # 外れたときマスターが戻るHP割合
+const MASTER_ATK := 4             # ＋日数
+const TRAP_DAMAGE := 8
+const AREA_EVENTS := {"battle": 60, "treasure": 15, "trap": 10, "nothing": 15}
+
+# 夜の防衛
+const NIGHT_POWER := 50.0         # 初日の軍団の強さ
+const NIGHT_POWER_PER_DAY := 20.0
+const KILL_WEAKEN := 0.02         # 昼に倒した敵1体ごとに夜の軍団が弱まる割合
+const KILL_WEAKEN_MAX := 0.30
+const WALL_HP := 80               # 防壁Lv1のHP
+const WALL_HP_PER_LV := 40
+const REPAIR_HP_PER_MONEY := 2
+const BREACH_LIMIT := 2           # 同じステージでこの回数突破されるとゲームオーバー
+
+const CLASSES := {
+	"attacker": {"name": "アタッカー", "hp": 45, "def": 3, "atk": 10, "weak": "bat",
+		"range": "前衛", "cost": 30, "color": Color(0.85, 0.35, 0.30)},
+	"shooter": {"name": "シューター", "hp": 35, "def": 1, "atk": 10, "weak": "werewolf",
+		"range": "どこからでも", "cost": 30, "color": Color(0.35, 0.60, 0.90)},
+	"priest": {"name": "プリースト", "hp": 35, "def": 1, "atk": 8, "weak": "master",
+		"heal": 4, "range": "前衛・中衛", "cost": 35, "color": Color(0.95, 0.90, 0.50)},
+}
+
+const ENEMIES := {
+	"bat": {"name": "コウモリ", "hp": 15, "atk": 3, "def": 0, "money": 3, "xp": 4,
+		"color": Color(0.55, 0.40, 0.70)},
+	"werewolf": {"name": "下級狼男", "hp": 45, "atk": 8, "def": 4, "money": 8, "xp": 10,
+		"color": Color(0.55, 0.45, 0.30)},
+	"servant": {"name": "眷属", "hp": 25, "atk": 5, "def": 2, "money": 5, "xp": 6,
+		"color": Color(0.45, 0.60, 0.45)},
+}
+
+const FACILITIES := {
+	"wall": {"name": "防壁", "desc": "HPが増え、狼男の突進を止める", "counter": "werewolf", "per_lv": 0.15},
+	"tower": {"name": "射撃台", "desc": "コウモリを撃ち落とす", "counter": "bat", "per_lv": 0.20},
+	"ward": {"name": "結界", "desc": "ニンニクと聖水で眷属を遠ざける", "counter": "servant", "per_lv": 0.20},
+}
+
+const NAMES := ["ガルド", "ミラ", "オスカー", "リーナ", "ボルス", "エマ", "ジーク", "ノーラ",
+	"ハンス", "セラ", "ディーン", "ユーリ", "ベルタ", "トマス", "イルゼ", "ルカ", "マルタ", "フェリクス"]
+
+
+static func clock_text(minutes: int) -> String:
+	var total := 7 * 60 + minutes
+	return "%02d:%02d" % [(total / 60) % 24, total % 60]
