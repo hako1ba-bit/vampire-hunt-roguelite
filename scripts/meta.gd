@@ -7,10 +7,11 @@ const PATH := "user://meta.json"
 
 ## 永続強化の一覧。cost は Lv ごとの名声。
 const UPGRADES := {
+	"party": {"name": "出撃枠の拡大", "desc": "連れて行ける仲間が1人増える（最大6人）", "max": 4, "cost": [30, 60, 90, 120]},
 	"winch": {"name": "ウィンチ強化", "desc": "巻き上げが1エリアあたり5分速くなる", "max": 3, "cost": [20, 40, 70]},
 	"wall": {"name": "拠点の初期耐久", "desc": "防壁の最大HPが20増える", "max": 3, "cost": [15, 30, 50]},
 	"class_start": {"name": "クラス強化の初期Lv", "desc": "次のランからクラス強化がLv+1で始まる", "max": 2, "cost": [40, 80]},
-	"lodging": {"name": "宿泊施設", "desc": "宿舎に置ける隊員が1人増える", "max": 2, "cost": [25, 50]},
+	"lodging": {"name": "宿泊施設", "desc": "宿舎に置ける控えが1人増える", "max": 2, "cost": [25, 50]},
 	"tavern": {"name": "酒場の顔なじみ", "desc": "無料の傭兵がLv2で来る", "max": 1, "cost": [35]},
 }
 

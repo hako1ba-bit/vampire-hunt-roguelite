@@ -23,6 +23,12 @@ var prep_area: VBoxContainer     # 準備（朝・夕方）の画面
 var prep_title: Label
 var prep_hint: Label
 var prep_cols: Array[VBoxContainer] = []
+var prep_cols_box: HBoxContainer   # 夕方・ラン終了の3列
+var prep_tabbar: HBoxContainer     # 朝のタブ
+var prep_tab_body: PanelContainer
+var tab_box: VBoxContainer
+var morning_tab := "party"
+var evening_tab := "defense"
 var prep_action: HBoxContainer
 var hunt_panel: HBoxContainer      # 討伐・防衛画面の下の操作ボタン列
 var cards: VBoxContainer          # 討伐画面の左：傭兵カード
@@ -303,10 +309,31 @@ func _build_prep(root: Control) -> void:
 	prep_hint = _label(bv, 17)
 	prep_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	prep_hint.add_theme_color_override("font_color", Color(0.95, 0.88, 0.7))
+	prep_tabbar = HBoxContainer.new()
+	prep_tabbar.add_theme_constant_override("separation", 6)
+	prep_area.add_child(prep_tabbar)
+	prep_tab_body = PanelContainer.new()
+	prep_tab_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var tsb := StyleBoxFlat.new()
+	tsb.bg_color = Color(0.13, 0.12, 0.16)
+	tsb.content_margin_left = 12
+	tsb.content_margin_right = 12
+	tsb.content_margin_top = 8
+	tsb.content_margin_bottom = 8
+	prep_tab_body.add_theme_stylebox_override("panel", tsb)
+	prep_area.add_child(prep_tab_body)
+	var tsc := ScrollContainer.new()
+	tsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	prep_tab_body.add_child(tsc)
+	tab_box = VBoxContainer.new()
+	tab_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tab_box.add_theme_constant_override("separation", 6)
+	tsc.add_child(tab_box)
 	var cols := HBoxContainer.new()
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cols.add_theme_constant_override("separation", 8)
 	prep_area.add_child(cols)
+	prep_cols_box = cols
 	for i in range(3):
 		var pc := PanelContainer.new()
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -428,6 +455,8 @@ func _panel_meta() -> void:
 func _clear_panel() -> void:
 	var targets: Array = [hunt_panel, prep_action]
 	targets.append_array(prep_cols)
+	targets.append(tab_box)
+	targets.append(prep_tabbar)
 	for t in targets:
 		for c in t.get_children():
 			t.remove_child(c)
@@ -648,6 +677,10 @@ func refresh() -> void:
 	if prep:
 		stage.popups.clear()
 	_clear_panel()
+	var tabs := game.phase in [Game.Phase.MORNING, Game.Phase.EVENING]
+	prep_tabbar.visible = tabs
+	prep_tab_body.visible = tabs
+	prep_cols_box.visible = prep and not tabs
 	match game.phase:
 		Game.Phase.MORNING:
 			_panel_morning()
@@ -686,54 +719,138 @@ func _sub_action(text: String, cb: Callable) -> void:
 func _panel_morning() -> void:
 	prep_title.text = "%d日目　朝の準備（拠点）" % game.day
 	prep_hint.text = _hint() + "\n今夜の予告：%s" % game.forecast_text()
-	# 1列目：隊員
-	_use(prep_cols[0])
-	_header("連れて行く仲間（%d人まで）" % P.PARTY_SIZE, "run")
-	_text("チェックを入れた仲間が討伐に出る。残りは控えとして拠点で待つ", 14, RUN_COL)
-	for u in game.roster:
-		var row := HBoxContainer.new()
-		panel.add_child(row)
-		var cb := CheckBox.new()
-		cb.text = _ulabel(u)
-		cb.button_pressed = game.party.has(u)
-		cb.disabled = not game.party.has(u) and game.party.size() >= P.PARTY_SIZE
-		cb.toggled.connect(func(_on): game.toggle_party(u); refresh())
-		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cb.add_theme_color_override("font_color", u.color().lightened(0.3))
-		row.add_child(cb)
-		var d := Button.new()
-		d.text = "解雇"
-		d.pressed.connect(func(): game.dismiss(u); refresh())
-		row.add_child(d)
-	if game.roster.is_empty():
-		_text("隊員がいない。酒場の無料の傭兵を雇おう", 16, Color(1, 0.6, 0.6))
+	_tab_bar([["party", "仲間（出撃 %d/%d）" % [game.party.size(), game.party_size()]],
+		["tavern", "酒場（%d人）" % game.tavern.size()], ["class", "クラス強化"],
+		["fame", "名声・永続強化（%d）" % meta.fame]], morning_tab, func(k): morning_tab = k)
+	_use(tab_box)
+	match morning_tab:
+		"party":
+			_tab_party()
+		"tavern":
+			_tab_tavern()
+		"class":
+			_tab_class()
+		"fame":
+			_panel_meta()
+	_main_action("▶ 出発する（07:00）" if not game.party.is_empty() else "仲間を選んでください",
+		_on_depart, game.party.is_empty())
+
+
+## タブの列。current は今のタブ、set_tab(key) で切り替える
+func _tab_bar(tabs: Array, current: String, set_tab: Callable) -> void:
+	for t in tabs:
+		var b := Button.new()
+		b.text = t[1]
+		b.toggle_mode = true
+		b.button_pressed = current == t[0]
+		b.custom_minimum_size = Vector2(200, 42)
+		b.add_theme_font_size_override("font_size", 18)
+		if current == t[0]:
+			b.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
+			b.add_theme_color_override("font_pressed_color", Color(1, 0.85, 0.4))
+		elif t[0] == "fame":
+			b.add_theme_color_override("font_color", PERM_COL)
+		var key: String = t[0]
+		b.pressed.connect(func(): set_tab.call(key); refresh())
+		prep_tabbar.add_child(b)
+
+
+func _grid() -> GridContainer:
+	var g := GridContainer.new()
+	g.columns = 4
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 8)
+	tab_box.add_child(g)
+	return g
+
+
+func _card_button(card: PanelContainer, text: String, cb: Callable, disabled: bool = false) -> void:
+	var b := Button.new()
+	b.text = text
+	b.disabled = disabled
+	b.pressed.connect(cb)
+	card.get_child(0).add_child(b)
+
+
+func _tab_party() -> void:
+	_header("出撃メンバー（%d/%d人）" % [game.party.size(), game.party_size()], "run")
+	var g := _grid()
+	for u in game.party:
+		var c := _card(u)
+		c.custom_minimum_size = Vector2(295, 0)
+		_card_button(c, "宿舎に戻す", func(): game.toggle_party(u); refresh())
+		g.add_child(c)
+	for i in range(game.party.size(), P.PARTY_MAX):
+		var locked := i >= game.party_size()
+		var c := _card_box(Color(0.3, 0.3, 0.3))
+		c.custom_minimum_size = Vector2(295, 110)
+		var v := c.get_child(0)
+		var l := _label(v, 16, "🔒 ロック中" if locked else "空き枠")
+		l.add_theme_color_override("font_color", Color(0.6, 0.6, 0.65))
+		var d := _label(v, 13, "名声の永続強化「出撃枠の拡大」で解放" if locked else "宿舎か酒場から選ぶ")
+		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d.add_theme_color_override("font_color", PERM_COL if locked else Color(0.6, 0.6, 0.65))
+		g.add_child(c)
+	var res := game.reserves()
+	_header("宿舎（控え %d/%d人）" % [res.size(), game.reserve_max()], "run")
+	if res.is_empty():
+		_text("控えはいない。酒場で雇うと宿舎に入る", 15, RUN_COL)
+	var g2 := _grid()
+	for u in res:
+		var c := _card(u)
+		c.custom_minimum_size = Vector2(295, 0)
+		_card_button(c, "出撃させる", func(): game.toggle_party(u); refresh(), game.party.size() >= game.party_size())
+		_card_button(c, "解雇", func(): game.dismiss(u); refresh())
+		g2.add_child(c)
 	if game.left_unit != null:
-		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 16, Color(1, 0.6, 0.6))
-	# 2列目：酒場とクラス強化
-	_use(prep_cols[1])
-	_header("酒場（宿舎 %d/%d人）" % [game.roster.size(), game.roster_max()], "run")
+		_text("救出待ち：%s（%dエリア目付近）。今日そのエリアまで行けば救出できる" % [game.left_unit.uname, game.left_area],
+			16, Color(1, 0.6, 0.6))
+
+
+func _tab_tavern() -> void:
+	_header("酒場（隊員 %d/%d人）" % [game.roster.size(), game.roster_max()], "run")
 	_text("顔ぶれは毎朝変わる。1人は無料。攻撃力はクラス強化で決まる（雇う前に強化しても反映される）", 14, RUN_COL)
+	var g := _grid()
 	for i in range(game.tavern.size()):
 		var t: Dictionary = game.tavern[i]
 		var u: Unit = t.unit
+		var c := _card(u)
+		c.custom_minimum_size = Vector2(295, 0)
 		var cost := "無料" if int(t.cost) == 0 else "%dG" % int(t.cost)
-		_button("雇う %s：%s" % [cost, _ulabel(u)], func(): _msg(game.hire(i)), game.money < int(t.cost))
+		_card_button(c, "雇う（%s）" % cost, func(): _msg(game.hire(i)), game.money < int(t.cost))
+		g.add_child(c)
+	if game.tavern.is_empty():
+		_text("今日の候補はもういない", 15, RUN_COL)
+
+
+func _tab_class() -> void:
 	_header("クラス強化", "run")
-	_text("そのクラス全員の攻撃力が上がる。隊員が死んでも残るが、ランが終わると消える", 14, RUN_COL)
-	for c in P.CLASSES:
-		var lv := int(game.class_lv[c])
-		var d: Dictionary = P.CLASSES[c]
-		var txt := "%s Lv%d（攻撃%d・%sに強い）" % [d.name, lv, game.attack_of_class(c), _weak_name(d.weak)]
+	_text("そのクラス全員の攻撃力が上がる（酒場の傭兵にもすぐ反映）。隊員が死んでも残るが、ランが終わると消える", 14, RUN_COL)
+	var g := _grid()
+	for cl in P.CLASSES:
+		var d: Dictionary = P.CLASSES[cl]
+		var lv := int(game.class_lv[cl])
+		var c := _card_box(d.color)
+		c.custom_minimum_size = Vector2(295, 0)
+		var v := c.get_child(0)
+		_label(v, 18, "%s　Lv%d/%d" % [d.name, lv, P.CLASS_LV_MAX])
+		_label(v, 15, "攻撃 %d（1段階で+%d）" % [game.attack_of_class(cl), P.CLASS_LV_ATK])
+		var w := _label(v, 14, "%sに強い" % _weak_name(d.weak))
+		w.add_theme_color_override("font_color", Color(1, 0.7, 0.4))
+		if d.has("heal"):
+			_label(v, 14, "毎ラウンド仲間を%d回復" % int(d.heal))
+		var names: Array = []
+		for u in game.roster:
+			if u.cls == cl:
+				names.append(u.uname)
+		var nl := _label(v, 13, "所属：%s" % ("、".join(names) if names.size() > 0 else "なし"))
+		nl.add_theme_color_override("font_color", Color(0.75, 0.75, 0.8))
 		if lv < P.CLASS_LV_MAX:
-			_button("強化 %dG：%s" % [game.class_up_cost(c), txt], func(): _msg(game.class_up(c)),
-				game.money < game.class_up_cost(c))
+			_card_button(c, "強化する（%dG）" % game.class_up_cost(cl), func(): _msg(game.class_up(cl)),
+				game.money < game.class_up_cost(cl))
 		else:
-			_text(txt + "（上限）")
-	# 3列目：永続強化
-	_use(prep_cols[2])
-	_panel_meta()
-	_main_action("▶ 出発する（07:00）" if not game.party.is_empty() else "仲間を選んでください",
-		_on_depart, game.party.is_empty())
+			_label(v, 14, "上限")
+		g.add_child(c)
 
 
 ## 隊員の表示。攻撃力はクラス強化から決まる
@@ -922,41 +1039,84 @@ func _burn() -> void:
 # ============================================================
 func _panel_evening() -> void:
 	prep_title.text = "%d日目　夕方の準備（拠点）" % game.day
-	prep_hint.text = _hint()
-	# 1列目：防衛設備の強化
-	_use(prep_cols[0])
+	prep_hint.text = _hint() + "\n今夜の予告：%s" % game.forecast_text()
+	_tab_bar([["defense", "防衛設備（防壁 %d/%d）" % [game.wall_hp, game.wall_max()]], ["forecast", "今夜の予告"],
+		["party", "隊員（%d人）" % game.roster.size()], ["fame", "名声・永続強化（%d）" % meta.fame]],
+		evening_tab, func(k): evening_tab = k)
+	_use(tab_box)
+	match evening_tab:
+		"defense":
+			_tab_defense()
+		"forecast":
+			_tab_forecast()
+		"party":
+			_tab_roster_view()
+		"fame":
+			_panel_meta()
+	_main_action("▶ 夜を迎える", _on_night)
+
+
+func _tab_defense() -> void:
 	_header("防衛設備の強化", "run")
-	var rc := game.repair_cost()
-	if rc > 0:
-		_button("防壁を修復 %dG（HP %d/%d）" % [mini(rc, game.money), game.wall_hp, game.wall_max()],
-			func(): _msg(game.repair()), game.money <= 0)
-	else:
-		_text("防壁 HP %d/%d（修復不要）" % [game.wall_hp, game.wall_max()])
+	var g := _grid()
+	var cols := {"wall": Color(0.6, 0.6, 0.65), "tower": Color(0.75, 0.6, 0.4), "ward": Color(0.6, 0.8, 1.0)}
 	for f in P.FACILITIES:
 		var d: Dictionary = P.FACILITIES[f]
 		var lv := int(game.fac_lv[f])
-		if lv >= 5:
-			_text("%s Lv%d（上限）" % [d.name, lv])
-			continue
-		var star := "★おすすめ " if d.counter == _forecast_top() else ""
-		_button("強化 %dG：%s%s Lv%d→%d　%s" % [game.fac_cost(f), star, d.name, lv, lv + 1, d.desc],
-			func(): _msg(game.fac_up(f)), game.money < game.fac_cost(f))
-	# 2列目：今夜の予告と隊員
-	_use(prep_cols[1])
+		var c := _card_box(cols[f] if lv > 0 else Color(0.3, 0.3, 0.3))
+		c.custom_minimum_size = Vector2(295, 0)
+		var v := c.get_child(0)
+		var star := "　★おすすめ" if d.counter == _forecast_top() else ""
+		var tl := _label(v, 18, "%s　Lv%d%s" % [d.name, lv, star])
+		if star != "":
+			tl.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
+		var dl := _label(v, 14, d.desc)
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var cut := int(minf(0.9, float(d.per_lv) * lv) * 100)
+		var el := _label(v, 14, "いま：%sを%d%%防ぐ" % [P.ENEMIES[d.counter].name, cut])
+		el.add_theme_color_override("font_color", Color(1, 0.7, 0.4))
+		if f == "wall":
+			_label(v, 15, "HP %d/%d" % [game.wall_hp, game.wall_max()])
+			var rc := game.repair_cost()
+			if rc > 0:
+				_card_button(c, "修復する（%dG）" % mini(rc, game.money), func(): _msg(game.repair()), game.money <= 0)
+		if lv < 5:
+			_card_button(c, "強化する（%dG）" % game.fac_cost(f), func(): _msg(game.fac_up(f)), game.money < game.fac_cost(f))
+		else:
+			_label(v, 14, "上限")
+		g.add_child(c)
+
+
+func _tab_forecast() -> void:
 	_header("今夜の予告")
-	_text(game.forecast_text(), 18, Color(0.7, 0.8, 1.0))
+	_text(game.forecast_text(), 20, Color(0.7, 0.8, 1.0))
+	var g := _grid()
+	for t in game.forecast:
+		var c := _card_box(P.ENEMIES[t].color)
+		c.custom_minimum_size = Vector2(295, 0)
+		var v := c.get_child(0)
+		_label(v, 18, "%s　%d%%" % [P.ENEMIES[t].name, int(float(game.forecast[t]) * 100)])
+		for f in P.FACILITIES:
+			if P.FACILITIES[f].counter == t:
+				_label(v, 14, "対策：%s（いまLv%d）" % [P.FACILITIES[f].name, int(game.fac_lv[f])])
+		g.add_child(c)
 	_text("昼に倒した敵 %d体 → 夜の軍団が %d%% 弱まる" % [game.kills_today,
-		int(minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * game.kills_today) * 100)])
+		int(minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * game.kills_today) * 100)], 16)
 	_text("拠点を突破された回数 %d/%d（%d回でゲームオーバー）" % [game.breaches, P.BREACH_LIMIT, P.BREACH_LIMIT], 16,
 		Color(1, 0.6, 0.6) if game.breaches > 0 else Color(0.85, 0.85, 0.9))
-	_header("隊員", "run")
+
+
+func _tab_roster_view() -> void:
+	_header("隊員（%d/%d人）" % [game.roster.size(), game.roster_max()], "run")
+	_text("夜の防衛に隊員は関わらない。明日の朝に全回復する", 14, RUN_COL)
+	var g := _grid()
 	for u in game.roster:
-		_text("・" + _ulabel(u), 15, u.color().lightened(0.3))
+		var c := _card(u)
+		c.custom_minimum_size = Vector2(295, 0)
+		g.add_child(c)
 	if game.left_unit != null:
-		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 15, Color(1, 0.6, 0.6))
-	_use(prep_cols[2])
-	_panel_meta()
-	_main_action("▶ 夜を迎える", _on_night)
+		_text("救出待ち：%s（%dエリア目付近）。明日そのエリアまで行けば救出できる" % [game.left_unit.uname, game.left_area],
+			16, Color(1, 0.6, 0.6))
 
 
 # ============================================================

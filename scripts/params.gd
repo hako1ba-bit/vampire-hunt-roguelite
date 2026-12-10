@@ -17,13 +17,14 @@ const MASTER_HP := 800            # マスターの初期HP
 const MASTER_HP_PER_DAY := 60     # マスターの毎日のHP増加
 const WEAK_LINE := 0.30           # 弱体ライン（これを切るとハープーン）
 const HEAL_BACK := 0.5            # 削った分の回復率（再戦時）
-const PARTY_SIZE := 2             # 連れて行く仲間の人数
+const PARTY_SIZE := 2             # 連れて行く仲間の人数（永続強化で最大6）
+const PARTY_MAX := 6
 const CLASS_LV_ATK := 3           # クラス強化1段階あたりの攻撃力
 const CLASS_LV_MAX := 5           # クラス強化の上限
 
 # --- 最小版で追加した叩き台 ---
 const START_MONEY := 100
-const ROSTER_MAX := 5             # 控えを含めた隊員の上限（宿泊施設）
+const RESERVE_MAX := 3            # 宿舎に置ける控えの人数（宿泊施設で増える）
 const CLASS_UP_COST := 40         # × 現在のLv
 const LEFT_BEHIND_PER_AREA := 0.06  # 撤退時の取り残し確率（エリアごと）
 const DETACH_BASE := 0.30         # 巻き上げ中にワイヤーが外れる確率（基本）

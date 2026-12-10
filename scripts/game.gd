@@ -80,7 +80,7 @@ func start_morning() -> void:
 	_roll_forecast()
 	party.clear()
 	for u in roster:
-		if party.size() < P.PARTY_SIZE:
+		if party.size() < party_size():
 			party.append(u)
 	say("―― %d日目の朝（規定日数 %d日）――" % [day, P.DAY_LIMIT])
 	if left_unit != null:
@@ -128,14 +128,33 @@ func hire(i: int) -> String:
 	var u: Unit = t.unit
 	roster.append(u)
 	tavern.remove_at(i)
-	if party.size() < P.PARTY_SIZE:
+	if party.size() < party_size():
 		party.append(u)
 	say("%sを雇った。" % u.label())
 	return ""
 
 
+## 連れて行ける仲間の人数
+func party_size() -> int:
+	return mini(P.PARTY_MAX, P.PARTY_SIZE + meta.level("party"))
+
+
+## 宿舎に置ける控えの人数
+func reserve_max() -> int:
+	return P.RESERVE_MAX + meta.level("lodging")
+
+
+## 隊員の上限（出撃枠＋控え）
 func roster_max() -> int:
-	return P.ROSTER_MAX + meta.level("lodging")
+	return party_size() + reserve_max()
+
+
+func reserves() -> Array[Unit]:
+	var a: Array[Unit] = []
+	for u in roster:
+		if not party.has(u):
+			a.append(u)
+	return a
 
 
 func winch_min() -> int:
@@ -167,7 +186,7 @@ func dismiss(u: Unit) -> void:
 func toggle_party(u: Unit) -> void:
 	if party.has(u):
 		party.erase(u)
-	elif party.size() < P.PARTY_SIZE:
+	elif party.size() < party_size():
 		party.append(u)
 
 

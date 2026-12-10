@@ -74,7 +74,7 @@ func _morning(g: Game) -> void:
 	var sorted := g.roster.duplicate()
 	sorted.sort_custom(func(a, b): return a.level > b.level)
 	for u in sorted:
-		if g.party.size() < P.PARTY_SIZE:
+		if g.party.size() < g.party_size():
 			g.party.append(u)
 	for c in ["attacker", "shooter", "priest"]:
 		for u in g.party:
