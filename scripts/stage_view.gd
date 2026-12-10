@@ -1,6 +1,6 @@
 class_name StageView
 extends Control
-## 横から見た画面。今いるエリアと2個先までの3エリアを画面いっぱいに表示する。
+## 横から見た画面。今いるエリアと次のエリアの2つを表示する。
 ## 左が入口側、右が奥。絵は仮の四角。
 
 var game: Game
@@ -13,7 +13,7 @@ var popups: Array = []       # {pos, text, color, t}
 var night_units: Array = []  # {x, y, color, speed}
 var night_wave_label := ""
 
-const VIEW_AREAS := 3
+const VIEW_AREAS := 2
 const CEIL_Y := 70.0
 
 
@@ -25,7 +25,7 @@ func area_w() -> float:
 	return size.x / VIEW_AREAS
 
 
-## 画面の左端に来るエリア（今いるエリア。奥では最後の3エリア）
+## 画面の左端に来るエリア（今いるエリア。最深部では1つ手前から）
 func view_start() -> int:
 	if game == null:
 		return 0

@@ -20,6 +20,8 @@ var enemies: Array = []        # 戦闘中の敵 [{type,name,hp,max_hp,atk,def}]
 var master_damage := 0         # マスターに与えたダメージ（翌日は半分回復）
 var master: Dictionary = {}
 var kills_today := 0
+var fallen_today := 0          # その日に倒れた仲間の数（執念）
+var battle_round := 0          # 戦闘の何ラウンド目か（早撃ち）
 var log_lines: Array[String] = []
 var gameover_reason := ""
 
@@ -68,8 +70,10 @@ func start_morning() -> void:
 	minutes = 0
 	area = 0
 	kills_today = 0
+	fallen_today = 0
 	for u in roster:
 		u.hp = u.max_hp
+		u.iron_used = false
 	# マスター：前日に削った分は半分回復＋毎日HP増加
 	master_damage = int(master_damage * (1.0 - P.HEAL_BACK))
 	_roll_tavern()
@@ -183,6 +187,16 @@ func class_up(c: String) -> String:
 	return ""
 
 
+## 隊員1人の攻撃力（クラス強化＋特性）
+func attack_of(u: Unit) -> int:
+	var a := attack_of_class(u.cls)
+	if u.has_trait("reckless"):
+		a += 3
+	if u.has_trait("grudge") and fallen_today > 0:
+		a += 4
+	return a
+
+
 func attack_of_class(c: String) -> int:
 	return int(P.CLASSES[c].atk) + (int(class_lv[c]) - 1) * P.CLASS_LV_ATK
 
@@ -265,6 +279,7 @@ func advance() -> Dictionary:
 		master = {"type": "master", "name": "マスター", "max_hp": master_max_hp(),
 			"hp": master_max_hp() - master_damage, "atk": P.MASTER_ATK + day, "def": 0}
 		enemies = [master]
+		battle_round = 0
 		say("%s 最深部。マスターがいる！（HP %d/%d）" % [P.clock_text(minutes), master.hp, master.max_hp])
 		res["event"] = "master"
 		return res
@@ -273,6 +288,7 @@ func advance() -> Dictionary:
 	match ev:
 		"battle":
 			enemies = _make_enemies()
+			battle_round = 0
 			var names: Array = []
 			for e in enemies:
 				names.append(e.name)
@@ -337,9 +353,11 @@ func combat_round() -> Array:
 		if tgt == null:
 			break
 		var weak: bool = P.CLASSES[u.cls].weak == tgt.type
-		var dmg := maxf(1.0, attack_of_class(u.cls) - float(tgt.def) * 0.5)
+		var dmg := maxf(1.0, attack_of(u) - float(tgt.def) * 0.5)
 		if weak:
-			dmg *= P.WEAK_MULT
+			dmg *= 2.0 if u.has_trait("hunter") else P.WEAK_MULT
+		if battle_round == 0 and u.has_trait("quick"):
+			dmg *= 1.5
 		var di := int(round(dmg))
 		if tgt.type == "master":
 			# マスターは日光でしか倒せない
@@ -371,12 +389,17 @@ func combat_round() -> Array:
 		var d := int(round(maxf(1.0, float(e.atk) - t.defense * 0.5)))
 		t.hp -= d
 		var act := {"kind": "enemy_hit", "from": e, "to": t, "dmg": d, "killed": false}
+		if t.hp <= 0 and t.has_trait("iron") and not t.iron_used:
+			t.iron_used = true
+			t.hp = 1
+			say("%sは鉄の意志で踏みとどまった！" % t.uname)
 		if t.hp <= 0:
 			act.killed = true
 			_kill(t)
 		acts.append(act)
 	if phase == Phase.MASTER:
 		master_damage = int(master.max_hp) - int(master.hp)
+	battle_round += 1
 	return acts
 
 
@@ -404,6 +427,7 @@ func _on_enemy_killed(e: Dictionary) -> void:
 func _kill(u: Unit) -> void:
 	u.hp = 0
 	u.alive = false
+	fallen_today += 1
 	roster.erase(u)
 	say("%sが倒れた……（死亡）" % u.uname)
 
@@ -488,11 +512,20 @@ func _end_day_in_dungeon(can_leave_behind: bool) -> void:
 		var chance := P.LEFT_BEHIND_PER_AREA * area
 		if ap.size() > 0 and rng.randf() < chance:
 			var u: Unit = ap[rng.randi_range(0, ap.size() - 1)]
-			left_unit = u
-			left_area = maxi(1, area)
-			left_day = day
-			roster.erase(u)
-			say("撤退の混乱で%sが%dエリア目に取り残された！明日救出に行ける。" % [u.uname, left_area])
+			if u.has_trait("timid") and rng.randf() < 0.7:
+				# 臆病：真っ先に逃げ帰るので、ほかの誰かが残るか、誰も残らない
+				var others: Array = ap.filter(func(v): return not v.has_trait("timid"))
+				if others.is_empty():
+					say("%sは臆病なおかげで真っ先に逃げ帰った。" % u.uname)
+					u = null
+				else:
+					u = others[rng.randi_range(0, others.size() - 1)]
+			if u != null:
+				left_unit = u
+				left_area = maxi(1, area)
+				left_day = day
+				roster.erase(u)
+				say("撤退の混乱で%sが%dエリア目に取り残された！明日救出に行ける。" % [u.uname, left_area])
 	area = 0
 	enemies.clear()
 	for u in party.duplicate():

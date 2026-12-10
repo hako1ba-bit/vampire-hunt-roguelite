@@ -25,6 +25,7 @@ var prep_hint: Label
 var prep_cols: Array[VBoxContainer] = []
 var prep_action: HBoxContainer
 var hunt_panel: HBoxContainer      # 討伐・防衛画面の下の操作ボタン列
+var cards: VBoxContainer          # 討伐画面の左：傭兵カード
 var ticker: RichTextLabel          # 画面下の1〜2行のログ
 var log_overlay: Control           # 過去ログ
 var title: TitleScreen
@@ -146,9 +147,30 @@ func _build_ui() -> void:
 	meter.custom_minimum_size = Vector2(0, 50)
 	hunt_area.add_child(meter)
 
+	var mid := HBoxContainer.new()
+	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid.add_theme_constant_override("separation", 0)
+	hunt_area.add_child(mid)
+	var card_bg := PanelContainer.new()
+	card_bg.custom_minimum_size = Vector2(300, 0)
+	var csb := StyleBoxFlat.new()
+	csb.bg_color = Color(0.08, 0.07, 0.10)
+	csb.content_margin_left = 8
+	csb.content_margin_right = 8
+	csb.content_margin_top = 8
+	card_bg.add_theme_stylebox_override("panel", csb)
+	mid.add_child(card_bg)
+	var card_scroll := ScrollContainer.new()
+	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	card_bg.add_child(card_scroll)
+	cards = VBoxContainer.new()
+	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cards.add_theme_constant_override("separation", 8)
+	card_scroll.add_child(cards)
 	stage = StageView.new()
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hunt_area.add_child(stage)
+	mid.add_child(stage)
 
 	var tick_bg := PanelContainer.new()
 	var tsb := StyleBoxFlat.new()
@@ -449,6 +471,81 @@ func _update_top() -> void:
 	money_label.text = "所持金 %dG　防壁 %d/%d　突破 %d/%d" % [game.money, game.wall_hp, game.wall_max(),
 		game.breaches, P.BREACH_LIMIT]
 	_sync_log()
+	if hunt_area.visible:
+		_update_cards()
+
+
+## 討伐画面の左に並べる傭兵カード
+func _update_cards() -> void:
+	for c in cards.get_children():
+		cards.remove_child(c)
+		c.queue_free()
+	if game.phase == Game.Phase.NIGHT:
+		var l := _label(cards, 16, "夜は拠点だけで守る。\n隊員は休んでいる")
+		l.add_theme_color_override("font_color", Color(0.7, 0.7, 0.8))
+		return
+	for u in game.party:
+		cards.add_child(_card(u))
+	var cap := _card_box(Color(0.9, 0.9, 0.9))
+	var cv := cap.get_child(0)
+	_label(cv, 16, "隊長（あなた）")
+	var cl := _label(cv, 13, "指揮のみ。HPなし・必ず帰還する")
+	cl.add_theme_color_override("font_color", Color(0.75, 0.75, 0.8))
+	cards.add_child(cap)
+	if game.left_unit != null:
+		var l := _label(cards, 14, "救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area])
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.add_theme_color_override("font_color", Color(1, 0.6, 0.6))
+
+
+func _card_box(col: Color) -> PanelContainer:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.15, 0.14, 0.18)
+	sb.border_width_left = 6
+	sb.border_color = col
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 8
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	pc.add_theme_stylebox_override("panel", sb)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	pc.add_child(v)
+	return pc
+
+
+func _card(u: Unit) -> PanelContainer:
+	var pc := _card_box(u.color() if u.alive else Color(0.3, 0.3, 0.3))
+	var v := pc.get_child(0)
+	var name_l := _label(v, 18, "%s　%s Lv%d" % [u.uname, u.class_name_ja(), u.level])
+	if not u.alive:
+		name_l.text += "（死亡）"
+		name_l.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
+		return pc
+	var bar := ProgressBar.new()
+	bar.max_value = u.max_hp
+	bar.value = u.hp
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0, 12)
+	var r := float(u.hp) / u.max_hp
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.3, 0.85, 0.3) if r > 0.5 else (Color(0.95, 0.75, 0.25) if r > 0.25 else Color(0.95, 0.3, 0.3))
+	bar.add_theme_stylebox_override("fill", fill)
+	var bgs := StyleBoxFlat.new()
+	bgs.bg_color = Color(0.25, 0.08, 0.08)
+	bar.add_theme_stylebox_override("background", bgs)
+	v.add_child(bar)
+	_label(v, 15, "HP %d/%d　攻撃%d　防御%d" % [u.hp, u.max_hp, game.attack_of(u), u.defense])
+	var w := _label(v, 14, "%sに強い" % _weak_name(P.CLASSES[u.cls].weak))
+	w.add_theme_color_override("font_color", Color(1, 0.7, 0.4))
+	for t in u.traits:
+		var d: Dictionary = P.TRAITS[t]
+		var tl := _label(v, 14, "特性：%s（%s）" % [d.name, d.desc])
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tl.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
+	return pc
 
 
 func _hint() -> String:
@@ -484,6 +581,8 @@ func refresh() -> void:
 	prep_area.visible = prep
 	hunt_area.visible = not prep
 	stage.mode = "night" if game.phase == Game.Phase.NIGHT else "day"
+	if not prep:
+		_update_cards()
 	if prep:
 		stage.popups.clear()
 	_clear_panel()
@@ -577,8 +676,8 @@ func _panel_morning() -> void:
 
 ## 隊員の表示。攻撃力はクラス強化から決まる
 func _ulabel(u: Unit) -> String:
-	return "%s（%s Lv%d）HP%d/%d 攻撃%d" % [u.uname, u.class_name_ja(), u.level, u.hp, u.max_hp,
-		game.attack_of_class(u.cls)]
+	return "%s（%s Lv%d）HP%d/%d 攻撃%d 特性:%s" % [u.uname, u.class_name_ja(), u.level, u.hp, u.max_hp,
+		game.attack_of(u), u.traits_text()]
 
 
 func _weak_name(t: String) -> String:
@@ -843,6 +942,7 @@ func _on_night() -> void:
 	var r := game.run_night()
 	prep_area.visible = false
 	hunt_area.visible = true
+	_update_cards()
 	stage.mode = "night"
 	var wall_now := int(r.wall_before)
 	game.wall_hp = wall_now  # 演出のため一時的に戻す
