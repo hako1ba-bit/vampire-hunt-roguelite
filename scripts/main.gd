@@ -16,7 +16,7 @@ var money_label: Label
 var phase_label: Label
 var speed_button: Button
 var log_box: RichTextLabel
-var panel: VBoxContainer
+var panel: BoxContainer
 var hint_label: Label
 var hunt_area: VBoxContainer     # 討伐・防衛の画面
 var prep_area: VBoxContainer     # 準備（朝・夕方）の画面
@@ -24,10 +24,14 @@ var prep_title: Label
 var prep_hint: Label
 var prep_cols: Array[VBoxContainer] = []
 var prep_action: HBoxContainer
-var hunt_panel: VBoxContainer
+var hunt_panel: HBoxContainer      # 討伐・防衛画面の下の操作ボタン列
+var ticker: RichTextLabel          # 画面下の1〜2行のログ
+var log_overlay: Control           # 過去ログ
 var title: TitleScreen
 var speed := 1.0
 var log_shown := 0
+var busy := false                  # オートで進行中（戦闘・演出）
+var recent: Array = []             # 画面下に出す直近2行
 
 
 class Meter:
@@ -85,6 +89,8 @@ func _new_game() -> void:
 	meter.game = game
 	log_box.clear()
 	log_shown = 0
+	recent.clear()
+	ticker.text = ""
 	game.new_run()
 	refresh()
 
@@ -141,50 +147,98 @@ func _build_ui() -> void:
 	hunt_area.add_child(meter)
 
 	stage = StageView.new()
-	stage.custom_minimum_size = Vector2(0, 320)
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	hunt_area.add_child(stage)
 
-	var bottom := HBoxContainer.new()
-	bottom.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hunt_area.add_child(bottom)
-	log_box = RichTextLabel.new()
-	log_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	log_box.size_flags_stretch_ratio = 1.1
-	log_box.scroll_following = true
-	log_box.bbcode_enabled = true
-	log_box.add_theme_font_size_override("normal_font_size", 16)
-	var log_sb := StyleBoxFlat.new()
-	log_sb.bg_color = Color(0.07, 0.07, 0.09)
-	log_sb.content_margin_left = 8
-	log_sb.content_margin_top = 6
-	log_box.add_theme_stylebox_override("normal", log_sb)
-	bottom.add_child(log_box)
-	var right := VBoxContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom.add_child(right)
-	var hint_bg := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.28, 0.20, 0.08)
-	sb.content_margin_left = 10
-	sb.content_margin_right = 10
-	sb.content_margin_top = 6
-	sb.content_margin_bottom = 6
-	hint_bg.add_theme_stylebox_override("panel", sb)
-	right.add_child(hint_bg)
+	var tick_bg := PanelContainer.new()
+	var tsb := StyleBoxFlat.new()
+	tsb.bg_color = Color(0.05, 0.05, 0.07)
+	tsb.content_margin_left = 14
+	tsb.content_margin_right = 14
+	tsb.content_margin_top = 6
+	tsb.content_margin_bottom = 6
+	tick_bg.add_theme_stylebox_override("panel", tsb)
+	hunt_area.add_child(tick_bg)
+	ticker = RichTextLabel.new()
+	ticker.bbcode_enabled = true
+	ticker.fit_content = true
+	ticker.scroll_active = false
+	ticker.custom_minimum_size = Vector2(0, 52)
+	ticker.add_theme_font_size_override("normal_font_size", 18)
+	tick_bg.add_child(ticker)
+
+	var bar_bg := PanelContainer.new()
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.13, 0.11, 0.09)
+	bsb.content_margin_left = 12
+	bsb.content_margin_right = 12
+	bsb.content_margin_top = 6
+	bsb.content_margin_bottom = 6
+	bar_bg.add_theme_stylebox_override("panel", bsb)
+	hunt_area.add_child(bar_bg)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 12)
+	bar.custom_minimum_size = Vector2(0, 50)
+	bar_bg.add_child(bar)
 	hint_label = Label.new()
 	hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint_label.add_theme_font_size_override("font_size", 17)
+	hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hint_label.add_theme_font_size_override("font_size", 15)
 	hint_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.55))
-	hint_bg.add_child(hint_label)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	right.add_child(scroll)
-	hunt_panel = VBoxContainer.new()
-	hunt_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(hunt_panel)
+	bar.add_child(hint_label)
+	hunt_panel = HBoxContainer.new()
+	hunt_panel.add_theme_constant_override("separation", 10)
+	bar.add_child(hunt_panel)
 	panel = hunt_panel
+	_build_log_overlay()
+
+
+## 過去ログ（戦闘が終わったあとにボタンで開く）
+func _build_log_overlay() -> void:
+	log_overlay = Control.new()
+	log_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	log_overlay.visible = false
+	add_child(log_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.7)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	log_overlay.add_child(dim)
+	var box := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.09, 0.09, 0.12)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	box.add_theme_stylebox_override("panel", sb)
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 140
+	box.offset_right = -140
+	box.offset_top = 60
+	box.offset_bottom = -60
+	log_overlay.add_child(box)
+	var v := VBoxContainer.new()
+	box.add_child(v)
+	var t := _label(v, 22, "これまでのログ")
+	t.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
+	log_box = RichTextLabel.new()
+	log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_box.scroll_following = true
+	log_box.bbcode_enabled = true
+	log_box.add_theme_font_size_override("normal_font_size", 17)
+	v.add_child(log_box)
+	var close := Button.new()
+	close.text = "閉じる"
+	close.custom_minimum_size = Vector2(200, 44)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(func(): log_overlay.visible = false)
+	v.add_child(close)
+
+
+func _open_log() -> void:
+	log_overlay.visible = true
 
 
 ## 準備画面：見出し＋3列＋下に大きな決定ボタン
@@ -257,8 +311,12 @@ func _button(text: String, cb: Callable, disabled: bool = false) -> Button:
 	b.disabled = disabled
 	b.pressed.connect(cb)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	b.custom_minimum_size = Vector2(0, 34)
+	if panel == hunt_panel:
+		b.custom_minimum_size = Vector2(0, 46)
+		b.add_theme_font_size_override("font_size", 18)
+	else:
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.custom_minimum_size = Vector2(0, 34)
 	if text.begins_with("▶"):
 		b.add_theme_font_size_override("font_size", 19)
 		b.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
@@ -268,7 +326,8 @@ func _button(text: String, cb: Callable, disabled: bool = false) -> Button:
 
 func _text(t: String, fs: int = 16, color: Color = Color(0.9, 0.9, 0.9)) -> Label:
 	var l := _label(panel, fs, t)
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if panel != hunt_panel:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_color_override("font_color", color)
 	return l
 
@@ -362,11 +421,14 @@ func _sync_log() -> void:
 		elif line.begins_with("※"):
 			col = "#ffb070"
 		line = line.replace("[", "[lb]")
-		if col != "":
-			log_box.append_text("[color=%s]%s[/color]\n" % [col, line])
-		else:
-			log_box.append_text(line + "\n")
+		var bb := ("[color=%s]%s[/color]" % [col, line]) if col != "" else line
+		log_box.append_text(bb + "\n")
+		recent.append(bb)
 		log_shown += 1
+	if recent.size() > 0:
+		while recent.size() > 2:
+			recent.pop_front()
+		ticker.text = "\n".join(recent)
 
 
 func _update_top() -> void:
@@ -396,6 +458,8 @@ func _hint() -> String:
 				return "次にやること：連れて行く仲間にチェックを入れる。誰もいなければ酒場の無料の傭兵を雇おう"
 			return "次にやること：仲間・雇用・クラス強化を整えて「出発する」。今夜の予告も見ておこう"
 		Game.Phase.DUNGEON:
+			if busy:
+				return "オートで進行中。終わったら「進む」か「戻る」を選べる"
 			var best := game.minutes + (P.DEPTH - game.area) * P.MOVE_MIN + P.DEPTH * game.winch_min()
 			return "次にやること：「進む」か「戻る」か。戦闘なしでも最深部まで行って巻き上げると %s 着（＋マスター戦の時間）" % P.clock_text(best)
 		Game.Phase.MASTER:
@@ -414,11 +478,11 @@ func _hint() -> String:
 
 
 func refresh() -> void:
+	busy = false
 	_update_top()
 	var prep := game.phase in [Game.Phase.MORNING, Game.Phase.EVENING, Game.Phase.CLEAR, Game.Phase.GAMEOVER]
 	prep_area.visible = prep
 	hunt_area.visible = not prep
-	log_box.visible = game.phase != Game.Phase.NIGHT
 	stage.mode = "night" if game.phase == Game.Phase.NIGHT else "day"
 	if prep:
 		stage.popups.clear()
@@ -541,20 +605,12 @@ func _on_depart() -> void:
 # 昼：討伐
 # ============================================================
 func _panel_dungeon() -> void:
-	var next := "最深部（マスター）" if game.area + 1 >= P.DEPTH else "%dエリア目" % (game.area + 1)
-	_header("現在地：%s（最深部は%dエリア目）" % ["入口" if game.area == 0 else "%dエリア目" % game.area, P.DEPTH])
-	for u in game.alive_party():
-		var r := float(u.hp) / u.max_hp
-		var col := Color(0.9, 0.9, 0.9) if r > 0.5 else (Color(1, 0.8, 0.4) if r > 0.25 else Color(1, 0.45, 0.45))
-		_text("・" + _ulabel(u), 16, col)
-	if game.left_unit != null:
-		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 16, Color(1, 0.6, 0.6))
-	if game.master_damage > 0:
-		_text("マスター：前回までのダメージ %d が残っている" % game.master_damage, 16, Color(1, 0.6, 0.6))
-	_header("どうする？")
-	_button("▶ 進む（%s へ・移動30分＋戦闘）" % next, _on_advance)
+	var next := "最深部" if game.area + 1 >= P.DEPTH else "%dエリア目" % (game.area + 1)
 	var chance := int(P.LEFT_BEHIND_PER_AREA * game.area * 100)
-	_button("◀ 拠点に戻る（今日の討伐はおしまい・取り残し %d%%）" % chance, _on_retreat, game.area == 0)
+	if game.area > 0:
+		_button("◀ 戻る（取り残し%d%%）" % chance, _on_retreat)
+	_button("ログ", _open_log)
+	_button("▶ 進む（%sへ）" % next, _on_advance)
 
 
 func _on_retreat() -> void:
@@ -564,17 +620,17 @@ func _on_retreat() -> void:
 
 func _on_advance() -> void:
 	_clear_panel()
-	_text("進行中……（オート）", 18, Color(0.8, 0.8, 0.85))
+	_text("オートで進行中……", 18, Color(0.8, 0.8, 0.85))
+	busy = true
 	var r := game.advance()
 	_update_top()
-	var px := stage.area_x(game.area)
 	if r.has("rescued"):
-		stage.popup("救出！", Vector2(px - 80, 200), Color(0.6, 1, 0.6))
+		stage.popup("救出！", stage.party_anchor(), Color(0.6, 1, 0.6))
 	match r.event:
 		"treasure":
-			stage.popup("+%dG" % int(r.money), Vector2(px - 80, 220), Color(1, 0.9, 0.3))
+			stage.popup("+%dG" % int(r.money), stage.party_anchor(), Color(1, 0.9, 0.3))
 		"trap":
-			stage.popup("罠！", Vector2(px - 80, 220), Color(1, 0.4, 0.4))
+			stage.popup("罠！", stage.party_anchor(), Color(1, 0.4, 0.4))
 			stage.shake = 6.0
 	await _wait(0.4)
 	if r.event == "battle":
@@ -601,7 +657,6 @@ func _run_battle() -> void:
 
 
 func _show_acts(acts: Array) -> void:
-	var px := stage.area_x(game.area)
 	var k := 0
 	for a in acts:
 		k += 1
@@ -613,11 +668,11 @@ func _show_acts(acts: Array) -> void:
 				if a.weak:
 					col = Color(1, 0.55, 0.2)
 					t = "弱点！" + t
-				stage.popup(t, Vector2(px + 20, 235) + jitter * 1.5, col)
+				stage.popup(t, stage.enemy_anchor() + jitter * 1.5, col)
 			"heal":
-				stage.popup("+%d" % int(a.dmg), Vector2(px - 170, 220) + jitter, Color(0.5, 1, 0.5))
+				stage.popup("+%d" % int(a.dmg), stage.party_anchor() + Vector2(-60, -20) + jitter, Color(0.5, 1, 0.5))
 			"enemy_hit":
-				stage.popup(str(a.dmg), Vector2(px - 150, 255) + jitter * 1.5, Color(1, 0.4, 0.4))
+				stage.popup(str(a.dmg), stage.party_anchor() + jitter * 1.5, Color(1, 0.4, 0.4))
 				if a.killed:
 					stage.shake = 5.0
 
@@ -657,7 +712,7 @@ func _harpoon_and_winch() -> void:
 		await get_tree().process_frame
 	stage.flash_t = 0.8
 	stage.shake = 8.0
-	stage.popup("ハープーン命中！", Vector2(stage.area_x(game.area) - 60, 180), Color(1, 1, 1))
+	stage.popup("ハープーン命中！", stage.enemy_anchor() + Vector2(0, -40), Color(1, 1, 1))
 	await _wait(0.8)
 	stage.harpoon_t = -1.0
 	game.start_winch()
@@ -678,12 +733,12 @@ func _harpoon_and_winch() -> void:
 				return
 			"detach":
 				stage.shake = 10.0
-				stage.popup("ワイヤーが外れた！", Vector2(stage.area_x(game.area) - 60, 180), Color(1, 0.4, 0.4))
+				stage.popup("ワイヤーが外れた！", stage.enemy_anchor() + Vector2(0, -40), Color(1, 0.4, 0.4))
 				await _wait(0.8)
 				await _run_master()
 				return
 			_:
-				stage.popup("巻き上げ", Vector2(stage.area_x(game.area) - 40, 200), Color(0.8, 0.9, 1))
+				stage.popup("巻き上げ！", stage.enemy_anchor() + Vector2(0, -70), Color(0.8, 0.9, 1))
 
 
 func _burn() -> void:
@@ -694,7 +749,7 @@ func _burn() -> void:
 		stage.burn_t = minf(1.0, stage.burn_t + 0.02)
 		n += 1
 		if n % 8 == 0:
-			stage.popup("燃える！", Vector2(60 + randf() * 80, 200), Color(1, 0.6, 0.1))
+			stage.popup("燃える！", stage.enemy_anchor() + Vector2(randf_range(-60, 60), -30), Color(1, 0.6, 0.1))
 		await get_tree().process_frame
 	await _wait(0.6)
 	stage.burn_t = -1.0
@@ -784,11 +839,10 @@ func _forecast_top() -> String:
 # ============================================================
 func _on_night() -> void:
 	_clear_panel()
-	_text("防衛中……（オート）", 18, Color(0.8, 0.8, 0.85))
+	_text("オートで防衛中……", 18, Color(0.8, 0.8, 0.85))
 	var r := game.run_night()
 	prep_area.visible = false
 	hunt_area.visible = true
-	log_box.visible = false
 	stage.mode = "night"
 	var wall_now := int(r.wall_before)
 	game.wall_hp = wall_now  # 演出のため一時的に戻す
@@ -799,12 +853,12 @@ func _on_night() -> void:
 		for t in w.types:
 			var n := int(round(float(w.types[t].power) / 4.0))
 			for i in range(n):
-				stage.night_units.append({"x": stage.size.x + randf() * 300.0, "y": StageView.GROUND_Y - 20.0 - randf() * 30.0,
+				stage.night_units.append({"x": stage.size.x + randf() * 300.0, "y": stage.ground_y() - 26.0 - randf() * 40.0,
 					"color": P.ENEMIES[t].color, "speed": randf_range(260.0, 360.0) * speed})
 		await _wait(1.6)
 		wall_now = maxi(0, wall_now - int(w.damage))
 		game.wall_hp = wall_now
-		stage.popup("-%d" % int(w.damage), Vector2(170, 180), Color(1, 0.4, 0.4))
+		stage.popup("-%d" % int(w.damage), Vector2(255, stage.ground_y() - 160), Color(1, 0.4, 0.4))
 		stage.shake = 5.0
 		_update_top()
 		if w.breach:
@@ -818,16 +872,15 @@ func _on_night() -> void:
 	stage.night_wave_label = "夜明け"
 	_update_top()
 	_clear_panel()
-	_header("朝が来た")
-	_text("防衛結果：防壁 %d → %d、稼いだお金 %dG" % [int(r.wall_before), int(r.wall_after), int(r.earned)])
+	var lines: Array = ["[color=#f0c060]朝が来た[/color]　防壁 %d → %d、稼いだお金 %dG" % [int(r.wall_before), int(r.wall_after), int(r.earned)]]
 	for w in r.waves:
 		var parts: Array = []
 		for t in w.types:
-			parts.append("%s %d" % [P.ENEMIES[t].name, int(round(float(w.types[t].power)))])
-		_text("・%s　%s → 防壁に%dダメージ%s" % [w.label, "／".join(parts), int(w.damage), "（突破！）" if w.breach else ""],
-			15, Color(1, 0.6, 0.6) if w.breach else Color(0.8, 0.8, 0.88))
-	if r.breached:
-		_text("拠点を突破された（%d/%d回目）" % [game.breaches, P.BREACH_LIMIT], 18, Color(1, 0.4, 0.4))
+			parts.append("%s%d" % [P.ENEMIES[t].name, int(round(float(w.types[t].power)))])
+		var l := "%s　%s → 防壁に%dダメージ" % [w.label, "・".join(parts), int(w.damage)]
+		lines.append(("[color=#ff7a7a]%s（突破された！ %d/%d回目）[/color]" % [l, game.breaches, P.BREACH_LIMIT]) if w.breach else l)
+	ticker.text = "\n".join(lines)
+	_button("ログ", _open_log)
 	_button("▶ 翌朝へ", _on_morning)
 
 
