@@ -73,6 +73,7 @@ func _draw_day(font: Font, off: Vector2) -> void:
 	var m := clampf(float(game.minutes) / P.DAY_MINUTES, 0.0, 1.0)
 	var sun := Vector2(lerpf(60.0, size.x - 60.0, m), 70.0 - sin(m * PI) * 40.0 + 30.0)
 	draw_circle(sun, 18.0, Color(1.0, 0.85, 0.3))
+	_draw_legend(font)
 	# 地上（入口の外）と根城の中
 	draw_rect(Rect2(0, GROUND_Y, ENTRANCE_X, size.y - GROUND_Y), Color(0.35, 0.50, 0.25))
 	draw_rect(Rect2(ENTRANCE_X, 110, size.x - ENTRANCE_X, size.y - 110), Color(0.16, 0.12, 0.16))
@@ -110,9 +111,13 @@ func _draw_day(font: Font, off: Vector2) -> void:
 		var r := float(u.hp) / u.max_hp
 		draw_rect(Rect2(pos + Vector2(0, -6), Vector2(26, 4)), Color(0.2, 0, 0))
 		draw_rect(Rect2(pos + Vector2(0, -6), Vector2(26 * r, 4)), Color(0.3, 0.9, 0.3))
+		draw_string(font, pos + Vector2(13, 20), u.class_name_ja().substr(0, 1), HORIZONTAL_ALIGNMENT_CENTER, -1, 14, Color(0, 0, 0))
+		draw_string(font, pos + Vector2(-12, -10 - (i % 2) * 14), u.uname, HORIZONTAL_ALIGNMENT_CENTER, 50, 12, Color(1, 1, 1, 0.9))
 		i += 1
 	# 隊長（HPなし）
-	draw_rect(Rect2(Vector2(px - 30.0 - 2 * 34.0, GROUND_Y - 30.0) + off, Vector2(20, 26)), Color(0.9, 0.9, 0.9))
+	var cpos := Vector2(px - 30.0 - 2 * 34.0, GROUND_Y - 30.0) + off
+	draw_rect(Rect2(cpos, Vector2(20, 26)), Color(0.9, 0.9, 0.9))
+	draw_string(font, cpos + Vector2(-10, -6), "隊長", HORIZONTAL_ALIGNMENT_CENTER, 40, 12, Color(1, 1, 1, 0.9))
 	# 敵
 	var j := 0
 	for e in game.enemies:
@@ -131,12 +136,15 @@ func _draw_day(font: Font, off: Vector2) -> void:
 			draw_rect(Rect2(mpos + Vector2(-10, -12), Vector2(66 * mr, 6)), Color(0.9, 0.2, 0.2))
 			var wl := 66.0 * P.WEAK_LINE
 			draw_line(mpos + Vector2(-10 + wl, -14), mpos + Vector2(-10 + wl, -4), Color.WHITE, 1)
+			draw_string(font, mpos + Vector2(-17, -18), "マスター %d/%d" % [int(e.hp), int(e.max_hp)], HORIZONTAL_ALIGNMENT_CENTER, 80, 12, Color(1, 0.8, 0.8))
 			continue
 		var d: Dictionary = P.ENEMIES[e.type]
 		var epos := Vector2(px + 20.0 + (j % 3) * 30.0, GROUND_Y - 28.0 - (j / 3) * 34.0) + off
 		draw_rect(Rect2(epos, Vector2(22, 24)), d.color)
 		var er := float(e.hp) / float(e.max_hp)
 		draw_rect(Rect2(epos + Vector2(0, -6), Vector2(22 * er, 3)), Color(0.9, 0.3, 0.3))
+		var short := {"bat": "蝠", "werewolf": "狼", "servant": "眷"}
+		draw_string(font, epos + Vector2(11, 18), short[e.type], HORIZONTAL_ALIGNMENT_CENTER, -1, 14, Color(1, 1, 1))
 		j += 1
 	# ハープーンとワイヤー
 	if harpoon_t >= 0.0:
@@ -147,6 +155,17 @@ func _draw_day(font: Font, off: Vector2) -> void:
 		draw_rect(Rect2(tip - Vector2(4, 4), Vector2(8, 8)), Color(1, 1, 1))
 	if game.phase == Game.Phase.WINCH or burn_t >= 0.0:
 		draw_line(Vector2(86, GROUND_Y - 22), Vector2(px + 30.0, GROUND_Y - 40.0) + off, Color(0.85, 0.85, 0.85), 2)
+
+
+func _draw_legend(font: Font) -> void:
+	var x := size.x - 560.0
+	var items := [["ア", "アタッカー", P.CLASSES.attacker.color], ["シ", "シューター", P.CLASSES.shooter.color],
+		["プ", "プリースト", P.CLASSES.priest.color], ["蝠", "コウモリ", P.ENEMIES.bat.color],
+		["狼", "狼男", P.ENEMIES.werewolf.color], ["眷", "眷属", P.ENEMIES.servant.color]]
+	for it in items:
+		draw_rect(Rect2(x, 12, 16, 16), it[2])
+		draw_string(font, Vector2(x + 20, 26), it[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.85))
+		x += 92.0
 
 
 func _draw_night(font: Font, off: Vector2) -> void:

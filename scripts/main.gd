@@ -12,6 +12,8 @@ var phase_label: Label
 var speed_button: Button
 var log_box: RichTextLabel
 var panel: VBoxContainer
+var hint_label: Label
+var title: TitleScreen
 var speed := 1.0
 var log_shown := 0
 
@@ -59,6 +61,9 @@ class Meter:
 func _ready() -> void:
 	_build_ui()
 	_new_game()
+	title = TitleScreen.new()
+	add_child(title)
+	title.started.connect(_new_game)
 
 
 func _new_game() -> void:
@@ -97,8 +102,17 @@ func _build_ui() -> void:
 	top.add_child(spacer)
 	speed_button = Button.new()
 	speed_button.text = "速度 ×1"
+	speed_button.tooltip_text = "戦闘や演出の速さを切り替える"
 	speed_button.pressed.connect(_on_speed)
 	top.add_child(speed_button)
+	var help := Button.new()
+	help.text = "？ あそびかた"
+	help.pressed.connect(func(): title.show_howto(false, true))
+	top.add_child(help)
+	var to_title := Button.new()
+	to_title.text = "タイトル"
+	to_title.pressed.connect(func(): title.show_title())
+	top.add_child(to_title)
 
 	meter = Meter.new()
 	meter.custom_minimum_size = Vector2(0, 50)
@@ -115,12 +129,36 @@ func _build_ui() -> void:
 	log_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_box.size_flags_stretch_ratio = 1.1
 	log_box.scroll_following = true
+	log_box.bbcode_enabled = true
 	log_box.add_theme_font_size_override("normal_font_size", 16)
+	var log_sb := StyleBoxFlat.new()
+	log_sb.bg_color = Color(0.07, 0.07, 0.09)
+	log_sb.content_margin_left = 8
+	log_sb.content_margin_top = 6
+	log_box.add_theme_stylebox_override("normal", log_sb)
 	bottom.add_child(log_box)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(right)
+	var hint_bg := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.28, 0.20, 0.08)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	hint_bg.add_theme_stylebox_override("panel", sb)
+	right.add_child(hint_bg)
+	hint_label = Label.new()
+	hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint_label.add_theme_font_size_override("font_size", 17)
+	hint_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.55))
+	hint_bg.add_child(hint_label)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	bottom.add_child(scroll)
+	right.add_child(scroll)
 	panel = VBoxContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(panel)
@@ -141,6 +179,10 @@ func _button(text: String, cb: Callable, disabled: bool = false) -> Button:
 	b.disabled = disabled
 	b.pressed.connect(cb)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0, 34)
+	if text.begins_with("▶"):
+		b.add_theme_font_size_override("font_size", 19)
+		b.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
 	panel.add_child(b)
 	return b
 
@@ -150,6 +192,17 @@ func _text(t: String, fs: int = 16, color: Color = Color(0.9, 0.9, 0.9)) -> Labe
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_color_override("font_color", color)
 	return l
+
+
+func _header(t: String) -> void:
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 6)
+	panel.add_child(sp)
+	_text(t, 18, Color(1, 0.85, 0.4))
+	var line := ColorRect.new()
+	line.color = Color(0.5, 0.4, 0.2)
+	line.custom_minimum_size = Vector2(0, 1)
+	panel.add_child(line)
 
 
 func _clear_panel() -> void:
@@ -170,8 +223,20 @@ func _wait(t: float) -> void:
 func _sync_log() -> void:
 	while log_shown < game.log_lines.size():
 		var line: String = game.log_lines[log_shown]
+		var col := ""
 		if line.begins_with("――"):
-			log_box.append_text("[color=#f0c060]%s[/color]\n" % line)
+			col = "#f0c060"
+		elif line.contains("倒れた") or line.contains("全滅") or line.contains("突破") or line.contains("取り残") or line.contains("眷属にされ") or line.contains("外れた"):
+			col = "#ff7a7a"
+		elif line.contains("ゴールド") or line.contains("雇った") or line.contains("強化"):
+			col = "#f2d36b"
+		elif line.contains("Lv") and line.contains("上がった") or line.contains("救出") or line.contains("燃え尽き") or line.contains("守り切った"):
+			col = "#8fe08f"
+		elif line.begins_with("※"):
+			col = "#ffb070"
+		line = line.replace("[", "[lb]")
+		if col != "":
+			log_box.append_text("[color=%s]%s[/color]\n" % [col, line])
 		else:
 			log_box.append_text(line + "\n")
 		log_shown += 1
@@ -190,9 +255,34 @@ func _update_top() -> void:
 		Game.Phase.HARPOON: "ハープーン", Game.Phase.WINCH: "巻き上げ", Game.Phase.EVENING: "夕：拠点強化",
 		Game.Phase.NIGHT: "夜：防衛", Game.Phase.CLEAR: "クリア", Game.Phase.GAMEOVER: "ゲームオーバー"}
 	phase_label.text = names[game.phase]
+	hint_label.text = _hint()
 	money_label.text = "所持金 %dG　防壁 %d/%d　突破 %d/%d" % [game.money, game.wall_hp, game.wall_max(),
 		game.breaches, P.BREACH_LIMIT]
 	_sync_log()
+
+
+func _hint() -> String:
+	match game.phase:
+		Game.Phase.MORNING:
+			if game.party.is_empty():
+				return "次にやること：連れて行く仲間にチェックを入れる。誰もいなければ酒場の無料の傭兵を雇おう"
+			return "次にやること：仲間・雇用・クラス強化を整えて「出発する」。今夜の予告も見ておこう"
+		Game.Phase.DUNGEON:
+			var best := game.minutes + (P.DEPTH - game.area) * P.MOVE_MIN + P.DEPTH * P.WINCH_MIN
+			return "次にやること：「進む」か「戻る」か。戦闘なしでも最深部まで行って巻き上げると %s 着（＋マスター戦の時間）" % P.clock_text(best)
+		Game.Phase.MASTER:
+			return "マスター戦（オート）：HPを30%まで削るとハープーンを撃ち込む"
+		Game.Phase.HARPOON, Game.Phase.WINCH:
+			return "巻き上げ中（オート）：入口の外まで出せば日光で燃える。19:00に間に合うか"
+		Game.Phase.EVENING:
+			return "次にやること：防壁を修復し、今夜の予告に合った設備（★）を強化して「夜を迎える」"
+		Game.Phase.NIGHT:
+			return "夜の防衛（オート）：拠点の強さだけで朝まで耐える"
+		Game.Phase.CLEAR:
+			return "クリア！　友だちにも遊んでもらおう"
+		Game.Phase.GAMEOVER:
+			return "ゲームオーバー。編成や拠点強化を変えてもう一度"
+	return ""
 
 
 func refresh() -> void:
@@ -211,11 +301,13 @@ func refresh() -> void:
 		Game.Phase.CLEAR:
 			_text("ステージクリア！", 26, Color(1, 0.85, 0.4))
 			_text("%d日目、%sにマスターを日の光で焼いた。" % [game.day, P.clock_text(game.minutes)])
-			_button("もう一度", _new_game)
+			_button("▶ もう一度", _new_game)
+			_button("タイトルへ", func(): title.show_title())
 		Game.Phase.GAMEOVER:
 			_text("ゲームオーバー", 26, Color(1, 0.4, 0.4))
 			_text(game.gameover_reason)
-			_button("もう一度", _new_game)
+			_button("▶ もう一度", _new_game)
+			_button("タイトルへ", func(): title.show_title())
 
 
 # ============================================================
@@ -224,8 +316,8 @@ func refresh() -> void:
 func _panel_morning() -> void:
 	_button("▶ 出発する（07:00）" if not game.party.is_empty() else "仲間を1人以上選んで（酒場の無料傭兵も使える）",
 		_on_depart, game.party.is_empty())
-	_text("今夜の予告：%s" % game.forecast_text(), 16, Color(0.7, 0.8, 1.0))
-	_text("連れて行く仲間（最大%d人）" % P.PARTY_SIZE, 18, Color(1, 0.85, 0.4))
+	_text("今夜の予告：%s（夕方に備えよう）" % game.forecast_text(), 16, Color(0.7, 0.8, 1.0))
+	_header("連れて行く仲間（チェックした%d人まで）" % P.PARTY_SIZE)
 	for u in game.roster:
 		var row := HBoxContainer.new()
 		panel.add_child(row)
@@ -240,17 +332,17 @@ func _panel_morning() -> void:
 		d.text = "解雇"
 		d.pressed.connect(func(): game.dismiss(u); refresh())
 		row.add_child(d)
-	_text("酒場（宿舎 %d/%d人）" % [game.roster.size(), P.ROSTER_MAX], 18, Color(1, 0.85, 0.4))
+	_header("酒場で雇う（宿舎 %d/%d人・顔ぶれは毎朝変わる）" % [game.roster.size(), P.ROSTER_MAX])
 	for i in range(game.tavern.size()):
 		var t: Dictionary = game.tavern[i]
 		var u: Unit = t.unit
 		var cost := "無料" if int(t.cost) == 0 else "%dG" % int(t.cost)
 		_button("雇う %s ― %s" % [cost, u.label()], func(): _msg(game.hire(i)), game.money < int(t.cost))
-	_text("クラス強化（そのクラス全員の攻撃力が上がる）", 18, Color(1, 0.85, 0.4))
+	_header("クラス強化（そのクラス全員の攻撃力が上がる）")
 	for c in P.CLASSES:
 		var lv := int(game.class_lv[c])
 		var d: Dictionary = P.CLASSES[c]
-		var txt := "%s Lv%d（攻撃 %d・得意 %s）" % [d.name, lv, game.attack_of_class(c), _weak_name(d.weak)]
+		var txt := "%s Lv%d（攻撃 %d・%sに強い）" % [d.name, lv, game.attack_of_class(c), _weak_name(d.weak)]
 		if lv < P.CLASS_LV_MAX:
 			_button("強化 %dG ― %s" % [game.class_up_cost(c), txt], func(): _msg(game.class_up(c)),
 				game.money < game.class_up_cost(c))
@@ -283,12 +375,17 @@ func _on_depart() -> void:
 # ============================================================
 func _panel_dungeon() -> void:
 	var next := "最深部（マスター）" if game.area + 1 >= P.DEPTH else "%dエリア目" % (game.area + 1)
-	_text("現在地：%s" % ("入口" if game.area == 0 else "%dエリア目" % game.area), 18)
+	_header("現在地：%s（最深部は%dエリア目）" % ["入口" if game.area == 0 else "%dエリア目" % game.area, P.DEPTH])
 	for u in game.alive_party():
-		_text("・" + u.label())
+		var r := float(u.hp) / u.max_hp
+		var col := Color(0.9, 0.9, 0.9) if r > 0.5 else (Color(1, 0.8, 0.4) if r > 0.25 else Color(1, 0.45, 0.45))
+		_text("・" + u.label(), 16, col)
+	if game.left_unit != null:
+		_text("救出待ち：%s（%dエリア目付近）" % [game.left_unit.uname, game.left_area], 16, Color(1, 0.6, 0.6))
 	if game.master_damage > 0:
 		_text("マスター：前回までのダメージ %d が残っている" % game.master_damage, 16, Color(1, 0.6, 0.6))
-	_button("▶ 進む（%s）" % next, _on_advance)
+	_header("どうする？")
+	_button("▶ 進む（%s へ・移動30分＋戦闘）" % next, _on_advance)
 	var chance := int(P.LEFT_BEHIND_PER_AREA * game.area * 100)
 	_button("◀ 拠点に戻る（今日の討伐はおしまい・取り残し %d%%）" % chance, _on_retreat, game.area == 0)
 
@@ -300,6 +397,7 @@ func _on_retreat() -> void:
 
 func _on_advance() -> void:
 	_clear_panel()
+	_text("進行中……（オート）", 18, Color(0.8, 0.8, 0.85))
 	var r := game.advance()
 	_update_top()
 	var px := stage.area_x(game.area)
@@ -348,11 +446,11 @@ func _show_acts(acts: Array) -> void:
 				if a.weak:
 					col = Color(1, 0.55, 0.2)
 					t = "弱点！" + t
-				stage.popup(t, Vector2(px - 10, 190) + jitter * 2.0, col)
+				stage.popup(t, Vector2(px + 20, 235) + jitter * 1.5, col)
 			"heal":
-				stage.popup("+%d" % int(a.dmg), Vector2(px - 170, 175) + jitter, Color(0.5, 1, 0.5))
+				stage.popup("+%d" % int(a.dmg), Vector2(px - 170, 220) + jitter, Color(0.5, 1, 0.5))
 			"enemy_hit":
-				stage.popup(str(a.dmg), Vector2(px - 150, 215) + jitter * 2.0, Color(1, 0.4, 0.4))
+				stage.popup(str(a.dmg), Vector2(px - 150, 255) + jitter * 1.5, Color(1, 0.4, 0.4))
 				if a.killed:
 					stage.shake = 5.0
 
@@ -440,9 +538,11 @@ func _burn() -> void:
 # 夕方：拠点強化
 # ============================================================
 func _panel_evening() -> void:
-	_text("今夜の予告：%s" % game.forecast_text(), 18, Color(0.7, 0.8, 1.0))
+	_header("今夜の予告")
+	_text(game.forecast_text(), 18, Color(0.7, 0.8, 1.0))
 	_text("昼に倒した敵 %d体 → 夜の軍団が %d%% 弱まる" % [game.kills_today,
 		int(minf(P.KILL_WEAKEN_MAX, P.KILL_WEAKEN * game.kills_today) * 100)])
+	_header("拠点の修復と強化")
 	var rc := game.repair_cost()
 	if rc > 0:
 		_button("防壁を修復 %dG（HP %d/%d）" % [mini(rc, game.money), game.wall_hp, game.wall_max()],
@@ -455,9 +555,20 @@ func _panel_evening() -> void:
 		if lv >= 5:
 			_text("%s Lv%d（上限）" % [d.name, lv])
 			continue
-		_button("強化 %dG ― %s Lv%d→%d：%s" % [game.fac_cost(f), d.name, lv, lv + 1, d.desc],
+		var star := "★おすすめ " if d.counter == _forecast_top() else ""
+		_button("強化 %dG ― %s%s Lv%d→%d：%s" % [game.fac_cost(f), star, d.name, lv, lv + 1, d.desc],
 			func(): _msg(game.fac_up(f)), game.money < game.fac_cost(f))
 	_button("▶ 夜を迎える", _on_night)
+
+
+func _forecast_top() -> String:
+	var best := ""
+	var bv := 0.0
+	for k in game.forecast:
+		if float(game.forecast[k]) > bv:
+			bv = float(game.forecast[k])
+			best = k
+	return best
 
 
 # ============================================================
@@ -465,6 +576,7 @@ func _panel_evening() -> void:
 # ============================================================
 func _on_night() -> void:
 	_clear_panel()
+	_text("防衛中……（オート）", 18, Color(0.8, 0.8, 0.85))
 	var r := game.run_night()
 	stage.mode = "night"
 	var wall_now := int(r.wall_before)
@@ -494,7 +606,8 @@ func _on_night() -> void:
 	game.wall_hp = int(r.wall_after)
 	stage.night_wave_label = "夜明け"
 	_update_top()
-	_text("朝が来た", 22, Color(1, 0.85, 0.4))
+	_clear_panel()
+	_header("朝が来た")
 	_text("防衛結果：防壁 %d → %d、稼いだお金 %dG" % [int(r.wall_before), int(r.wall_after), int(r.earned)])
 	if r.breached:
 		_text("拠点を突破された（%d/%d回目）" % [game.breaches, P.BREACH_LIMIT], 18, Color(1, 0.4, 0.4))

@@ -10,6 +10,10 @@
 
 ブラウザ版：エディタの「プロジェクト → エクスポート」に Web のプリセットを入れてある。初回はエクスポートテンプレートのダウンロードを求められる。スレッド無し設定なので、普通の静的ホスティングでも動く。
 
+## タイトルとストーリー
+
+起動するとタイトルメニュー（はじめる／あそびかた）が出る。「はじめる」でストーリー4ページ → あそびかた → ゲーム開始。プレイ中も右上の「？ あそびかた」でいつでも見返せる。文章は `scripts/title_screen.gd` の STORY と HOWTO にまとめてある。
+
 ## 1日の流れ
 
 | 時間帯 | やること |
@@ -58,5 +62,6 @@ godot --headless -s res://tests/ui_smoke.gd  # 画面を組み立ててボタン
 - `scripts/game.gd` ルールと状態（画面に依存しない）
 - `scripts/unit.gd` 隊員
 - `scripts/main.gd` 画面と流れ
+- `scripts/title_screen.gd` タイトル・ストーリー・あそびかた
 - `scripts/stage_view.gd` 横から見た画面（仮の四角）
 - `fonts/` DotGothic16（SIL Open Font License、`fonts/OFL.txt`）
