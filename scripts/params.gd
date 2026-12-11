@@ -24,9 +24,11 @@ const XP_BASE := 25               # 次のLvまでの経験値 = XP_BASE × 今�
 const LV_ATK := 1                 # Lvごとに自動で上がる攻撃
 const LV_HP := 4                  # Lvごとに自動で上がる最大HP
 const GROW_ATK := 3               # 成長「腕を磨く」
-const GROW_HP := 10               # 成長「体を鍛える」
+const GROW_HP := 12               # 成長「体を鍛える」
 const GROW_DEF := 2               # 成長「身のこなし」
 const GROW_HEAL := 3              # 成長「祈りを深める」（プリースト）
+const GROW_RECKLESS_ATK := 6      # 成長「捨て身」（アタッカー）
+const GROW_RECKLESS_DEF := 2
 const GROW_WEAK := 0.25           # 成長「急所を見抜く」（シューター）
 const XP_MANUAL := 0.2            # 永続強化「指南書」1段階あたりの経験値上乗せ
 const PROMOTE_LV := 5             # このLvで上位クラスに転職

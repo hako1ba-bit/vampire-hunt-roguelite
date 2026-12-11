@@ -45,7 +45,7 @@ static func create(n: String, c: String, lv: int) -> Unit:
 func _recalc() -> void:
 	var base: Dictionary = P.CLASSES[cls]
 	max_hp = int(base.hp) + (level - 1) * P.LV_HP + hp_bonus
-	defense = int(base.def) + def_bonus
+	defense = maxi(0, int(base.def) + def_bonus)
 	if promoted:
 		max_hp += int(P.PROMOTIONS[cls].hp)
 	if has_trait("tough"):
@@ -95,27 +95,34 @@ func growth_options() -> Array:
 	if level == P.PROMOTE_LV and not promoted:
 		var pr: Dictionary = P.PROMOTIONS[cls]
 		return [{"id": "promote", "name": "転職：%s" % pr.name, "desc": pr.desc}]
-	var pool: Array = [
-		{"id": "atk", "name": "腕を磨く", "desc": "攻撃+%d" % P.GROW_ATK},
-		{"id": "hp", "name": "体を鍛える", "desc": "最大HP+%d" % P.GROW_HP},
-		{"id": "def", "name": "身のこなし", "desc": "防御+%d" % P.GROW_DEF},
-	]
+	# 候補は「攻め」「守り」「クラス専用」「特性」の系統に分け、2択は必ず別の系統から出す。
+	# 同じ系統（例：最大HPと最大HP＋防御）が並ぶと、片方が上位互換になって選ぶ意味がないため。
+	var groups := {
+		"attack": [{"id": "atk", "name": "腕を磨く", "desc": "攻撃+%d" % P.GROW_ATK}],
+		"guard": [{"id": "hp", "name": "体を鍛える", "desc": "最大HP+%d" % P.GROW_HP},
+			{"id": "def", "name": "身のこなし", "desc": "防御+%d" % P.GROW_DEF}],
+	}
 	match cls:
 		"priest":
-			pool.append({"id": "heal", "name": "祈りを深める", "desc": "回復量+%d" % P.GROW_HEAL})
+			groups["class"] = [{"id": "heal", "name": "祈りを深める", "desc": "回復量+%d" % P.GROW_HEAL}]
 		"shooter":
-			pool.append({"id": "weak", "name": "急所を見抜く", "desc": "弱点ダメージ+%d%%" % int(P.GROW_WEAK * 100)})
+			groups["class"] = [{"id": "weak", "name": "急所を見抜く", "desc": "弱点ダメージ+%d%%" % int(P.GROW_WEAK * 100)}]
 		"attacker":
-			pool.append({"id": "bulk", "name": "盾を構える", "desc": "最大HP+%d・防御+1" % P.GROW_HP})
+			groups["class"] = [{"id": "reckless_up", "name": "捨て身", "desc": "攻撃+%d・防御-%d" % [P.GROW_RECKLESS_ATK, P.GROW_RECKLESS_DEF]}]
 	var free: Array = []
 	for t in P.TRAITS:
 		if not has_trait(t):
 			free.append(t)
 	if not free.is_empty() and traits.size() < 3:
 		var t: String = free[randi() % free.size()]
-		pool.append({"id": "trait:" + t, "name": "特性「%s」" % P.TRAITS[t].name, "desc": P.TRAITS[t].desc})
-	pool.shuffle()
-	return pool.slice(0, 2)
+		groups["trait"] = [{"id": "trait:" + t, "name": "特性「%s」" % P.TRAITS[t].name, "desc": P.TRAITS[t].desc}]
+	var keys: Array = groups.keys()
+	keys.shuffle()
+	var out: Array = []
+	for k in keys.slice(0, 2):
+		var g: Array = groups[k]
+		out.append(g[randi() % g.size()])
+	return out
 
 
 func apply_growth(o: Dictionary) -> void:
@@ -131,9 +138,9 @@ func apply_growth(o: Dictionary) -> void:
 			heal_bonus += P.GROW_HEAL
 		"weak":
 			weak_bonus += P.GROW_WEAK
-		"bulk":
-			hp_bonus += P.GROW_HP
-			def_bonus += 1
+		"reckless_up":
+			atk_bonus += P.GROW_RECKLESS_ATK
+			def_bonus -= P.GROW_RECKLESS_DEF
 		"promote":
 			promoted = true
 		_:
