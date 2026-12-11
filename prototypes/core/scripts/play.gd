@@ -28,17 +28,17 @@ const BEAT_MAX := 0.8
 const AUTO_BEAT := 0.62
 
 const MODES := {
-	"A": {"name": "A 狙い撃ち", "allies": 4, "bolts": 10, "shoot": true, "manual": false, "command": false, "pre": 0, "reload": 0.6, "pull": 0.75,
-		"how": "クリック：ボウガンを撃つ（仲間が自動で「せーの」と引く）"},
+	"A": {"name": "A 狙い撃ち", "allies": 4, "bolts": 1, "shoot": true, "manual": false, "command": false, "pre": 0, "reload": 7.0, "pull": 0.85,
+		"how": "クリック：ハープーンを撃つ（一発勝負。仲間が自動で「せーの」と引く）"},
 	"B": {"name": "B 綱引き", "allies": 3, "bolts": 0, "shoot": false, "manual": true, "command": false, "pre": 3, "reload": 0.0, "pull": 0.8,
 		"how": "クリック／スペースをリズムよく押す：せーので引く（連打は息が合わない）"},
-	"C": {"name": "C 撃って引く", "allies": 4, "bolts": 8, "shoot": true, "manual": true, "command": false, "pre": 0, "reload": 0.7, "pull": 0.65,
-		"how": "クリック：撃つ　スペース／右クリック／右下ボタンをリズムよく押す：引く"},
-	"D": {"name": "D コマンド式", "allies": 4, "bolts": 6, "shoot": true, "manual": true, "command": true, "pre": 0, "reload": 0.0, "pull": 1.6,
+	"C": {"name": "C 撃って引く", "allies": 4, "bolts": 1, "shoot": true, "manual": true, "command": false, "pre": 0, "reload": 7.0, "pull": 0.75,
+		"how": "クリック：ハープーンを撃つ（一発勝負）　スペース／右クリック／右下ボタンをリズムよく：引く"},
+	"D": {"name": "D コマンド式", "allies": 4, "bolts": 1, "shoot": true, "manual": true, "command": true, "pre": 0, "reload": 8.0, "pull": 1.5,
 		"how": "1〜4キー／ボタン：行動を選ぶ（選んでいる間は時間が止まる）"},
 }
 const PARTS := {
-	"heart": {"label": "心臓！ 深い", "grip": 1.8, "fragile": 0.45},
+	"heart": {"label": "心臓！ 深い", "grip": 1.3, "fragile": 0.45},
 	"head": {"label": "頭", "grip": 1.2, "fragile": 0.9},
 	"body": {"label": "胴", "grip": 1.0, "fragile": 1.0},
 	"limb": {"label": "浅い…", "grip": 0.6, "fragile": 1.8},
@@ -49,6 +49,7 @@ const COMMANDS := [
 	{"key": "pull", "label": "みんなで引く", "cost": 6.0},
 	{"key": "brace", "label": "踏ん張る", "cost": 3.0},
 ]
+const STRANDS := 3.0   # ハープーンのワイヤーは仲間みんなで持つので、胴のロープ3本ぶんの強さ
 const TURN_SEC := 1.1
 enum St { GUARD, WINDUP, STRUGGLE, TIRED }
 const ST_NAMES := ["身構えている", "力をためている！", "暴れている！", "息切れ！ 心臓が見える"]
@@ -97,6 +98,7 @@ var beat_cd := 0.0
 var smoke_cd := 0.0
 var dust_cd := 0.0
 var press_queued := false
+var ratchet_cd := 0.0
 # D コマンド式
 var busy := 0.0
 var busy_cost := 0.0
@@ -199,11 +201,6 @@ func step(dt: float) -> void:
 		ally_stagger[i] = maxf(ally_stagger[i] - dt, 0.0)
 	_update_bolts(dt)
 	_physics(dt)
-	if cfg.shoot and bolts <= 0 and ropes.is_empty() and flying.is_empty() and busy <= 0.0:
-		out_of_bolts = true
-		sfx.play("roar", 0.8)
-		_finish(false)
-		return
 
 	var r := _master_rect()
 	if r.get_center().x > shadow_x():
@@ -244,7 +241,16 @@ func _step_realtime(dt: float) -> void:
 		if auto_beat <= 0.0 and (st == St.GUARD or st == St.TIRED):
 			heave()
 			auto_beat = AUTO_BEAT
-	reload = maxf(reload - dt, 0.0)
+	if cfg.shoot and ropes.is_empty() and flying.is_empty() and bolts <= 0:
+		reload = maxf(reload - dt, 0.0)
+		ratchet_cd -= dt
+		if ratchet_cd <= 0.0:
+			ratchet_cd = 0.22
+			sfx.play("tick", 0.45, -6.0)
+		if reload <= 0.0:
+			bolts = 1
+			sfx.play("hit", 1.6, -6.0)
+			_text(SHOOTER + Vector2(-40, -90), "装填完了", Color(1, 0.9, 0.5), 22)
 	for i in range(reattach.size() - 1, -1, -1):
 		reattach[i] -= dt
 		if reattach[i] <= 0.0:
@@ -303,7 +309,7 @@ func heave() -> void:
 		f = 0.85
 	var grip := 0.0
 	for rp in ropes:
-		grip += rp.grip
+		grip += rp.grip * rp.strands
 	var kick: float = grip * KICK * (pull_override if pull_override > 0.0 else cfg.pull) * f
 	if st == St.TIRED:
 		kick *= TIRED_BONUS
@@ -316,7 +322,7 @@ func heave() -> void:
 			sfx.play("heave", 0.8, 4.0)
 			_text(_master_rect().get_center() + Vector2(0, -100), "今だ！", Color(1, 0.9, 0.3), 34)
 	if st == St.STRUGGLE:
-		var load_k := clampf(2.5 / ropes.size(), 0.6, 2.0)
+		var load_k := clampf(2.5 / _strand_count(), 0.6, 2.0)
 		var worst := 0.0
 		for rp in ropes:
 			rp.stress += 0.42 * rp.fragile * load_k * f
@@ -334,6 +340,13 @@ func heave() -> void:
 		_text(_ally_pos(0) + Vector2(60, -90), "バラバラ…", Color(0.7, 0.7, 0.7), 18)
 	var r := _master_rect()
 	_burst(Vector2(r.get_center().x, GROUND - 4), Color(0.6, 0.5, 0.35), int(3 + kick / 15.0), 120.0)
+
+
+func _strand_count() -> float:
+	var n := 0.0
+	for rp in ropes:
+		n += rp.strands
+	return maxf(n, 1.0)
 
 
 func _burning() -> bool:
@@ -409,6 +422,11 @@ func _snap(i: int) -> void:
 	sfx.play("snap", rng.randf_range(0.9, 1.1))
 	if cfg.pre > 0:
 		reattach.append(4.0)
+	if cfg.shoot:
+		# ハープーンが抜けた・切れた：巻き戻して装填し直す
+		reload = cfg.reload
+		bolts = 0
+		_text(SHOOTER + Vector2(-40, -90), "装填し直し！", Color(1, 0.6, 0.4), 22)
 
 
 func _finish(w: bool) -> void:
@@ -424,8 +442,8 @@ func _finish(w: bool) -> void:
 func do_command(i: int) -> void:
 	if phase != "play" or busy > 0.0 or i < 0 or i >= COMMANDS.size():
 		return
-	var c: Dictionary = COMMANDS[i]
-	if (c.key == "heart" or c.key == "body") and bolts <= 0:
+	var c: Dictionary = command_info(i)
+	if not c.ok:
 		return
 	cmd = c.key
 	busy = TURN_SEC
@@ -441,6 +459,10 @@ func do_command(i: int) -> void:
 				cmd_events.append({"t": 0.1 + k * 0.33, "do": "heave"})
 		"brace":
 			cmd_events.append({"t": 0.1, "do": "brace"})
+		"reload":
+			for k in 4:
+				cmd_events.append({"t": 0.1 + k * 0.2, "do": "ratchet"})
+			cmd_events.append({"t": 0.95, "do": "loaded"})
 	if st == St.STRUGGLE and cmd != "brace":
 		cmd_events.append({"t": 0.45, "do": "dragback"})
 	if ropes.is_empty():
@@ -491,6 +513,12 @@ func _command_event(what: String) -> void:
 				rp.stress += maxf(rp.fragile - 0.9, 0.0) * 1.1
 		"retreat":
 			mvx -= 100.0
+		"ratchet":
+			sfx.play("tick", 0.45, -4.0)
+		"loaded":
+			bolts = 1
+			sfx.play("hit", 1.6, -6.0)
+			_text(SHOOTER + Vector2(-40, -90), "装填完了", Color(1, 0.9, 0.5), 22)
 
 
 func _command_shoot(target: String) -> void:
@@ -523,6 +551,23 @@ func _end_turn() -> void:
 			_next_state()
 
 
+## コマンド式のボタンの中身。ハープーンが無い時は1番が「装填する」になる。
+func command_info(i: int) -> Dictionary:
+	var c: Dictionary = COMMANDS[i].duplicate()
+	c.ok = busy <= 0.0
+	if c.key == "heart" or c.key == "body":
+		if not ropes.is_empty():
+			c.ok = false
+			c.note = "刺さっている"
+		elif bolts <= 0:
+			if i == 0:
+				c = {"key": "reload", "label": "装填する", "cost": cfg.reload, "ok": busy <= 0.0}
+			else:
+				c.ok = false
+				c.note = "装填が先"
+	return c
+
+
 func command_rect(i: int) -> Rect2:
 	return Rect2(250 + i * 200, 618, 186, 86)
 
@@ -541,9 +586,9 @@ func _next_state_name() -> String:
 # ---------------------------------------------------------------- 射撃
 
 func shoot_at(target: Vector2, free := false, uv := Vector2(-1, -1)) -> void:
-	if phase != "play" or not cfg.shoot or bolts <= 0:
+	if phase != "play" or not cfg.shoot or bolts <= 0 or not ropes.is_empty() or not flying.is_empty():
 		return
-	if not free and (reload > 0.0 or cfg.command):
+	if not free and cfg.command:
 		return
 	bolts -= 1
 	reload = cfg.reload
@@ -573,7 +618,7 @@ func _resolve_hit(p: Vector2) -> void:
 	var hit := part_at(p)
 	if hit.is_empty():
 		stats.miss += 1
-		_text(p, "外れ", Color(0.7, 0.7, 0.7))
+		_text(p, "外れ… 装填し直し", Color(0.8, 0.7, 0.7), 22)
 		_burst(p, Color(0.5, 0.45, 0.4), 5, 120.0)
 		sfx.play("miss")
 		return
@@ -595,22 +640,11 @@ func _resolve_hit(p: Vector2) -> void:
 		_burst(p, Color(0.6, 0.05, 0.1), 7, 180.0)
 		if part == "limb":
 			col = Color(0.75, 0.75, 0.75)
-	# 仲間の手が空いていなければ、一番弱いロープと持ち替える
-	if ropes.size() >= cfg.allies:
-		var weakest := -1
-		for i in ropes.size():
-			if weakest < 0 or ropes[i].grip < ropes[weakest].grip:
-				weakest = i
-		if ropes[weakest].grip >= info.grip:
-			_text(p + Vector2(0, -28), info.label + "（手が足りない）", Color(0.8, 0.8, 0.8))
-			return
-		ropes.remove_at(weakest)
-		_text(p + Vector2(0, -50), "持ち替え", Color(0.8, 0.9, 1), 18)
-	_add_rope(part, hit.u, hit.v)
+	_add_rope(part, hit.u, hit.v, STRANDS)
 	_text(p + Vector2(0, -28), info.label, col, 30 if part == "heart" else 22)
 
 
-func _add_rope(part: String, u: float, v: float) -> void:
+func _add_rope(part: String, u: float, v: float, strands := 1.0) -> void:
 	var used := {}
 	for rp in ropes:
 		used[rp.ally] = true
@@ -618,7 +652,7 @@ func _add_rope(part: String, u: float, v: float) -> void:
 	while used.has(ally):
 		ally += 1
 	var info: Dictionary = PARTS[part]
-	ropes.append({"part": part, "u": u, "v": v, "grip": info.grip, "fragile": info.fragile * rng.randf_range(0.85, 1.15), "stress": 0.0, "ally": ally})
+	ropes.append({"part": part, "u": u, "v": v, "grip": info.grip, "fragile": info.fragile * rng.randf_range(0.85, 1.15), "stress": 0.0, "ally": ally, "strands": strands})
 
 
 ## 撃った場所がマスターのどこか。外れなら空の辞書。
@@ -825,6 +859,12 @@ func _draw_world(p: float) -> void:
 		var hand := _ally_pos(rp.ally) + Vector2(-10, -38)
 		if ally_stagger[rp.ally] > 0.0:
 			hand += Vector2(10, 14)
+		if rp.strands > 1.0:
+			# ハープーンのワイヤーは仲間全員で持つ
+			var hands := PackedVector2Array()
+			for k in cfg.allies:
+				hands.append(_ally_pos(k) + Vector2(-10, -38))
+			draw_polyline(hands, Color(0.95, 0.9, 0.8).lerp(Color(1, 0.15, 0.1), clampf(rp.stress, 0, 1)), 3.0)
 		var sag := 4.0 if taut > 0.0 else 22.0
 		var vib: float = rp.stress * 6.0 * sin(clock * 70.0 + rp.ally) + (taut * 10.0 * sin(clock * 90.0))
 		var c := Color(0.95, 0.9, 0.8).lerp(Color(1, 0.15, 0.1), clampf(rp.stress, 0, 1))
@@ -843,7 +883,7 @@ func _draw_world(p: float) -> void:
 		var ap := _ally_pos(i)
 		var holding := false
 		for rp in ropes:
-			if rp.ally == i:
+			if rp.ally == i or rp.strands > 1.0:
 				holding = true
 		var c := Color(0.35, 0.55, 0.85) if holding else Color(0.35, 0.45, 0.55)
 		var tilt := 0.0
@@ -865,6 +905,11 @@ func _draw_world(p: float) -> void:
 		var base := SHOOTER + Vector2(0, -30)
 		draw_line(base, base + aim * 40.0, Color(0.3, 0.2, 0.1), 6.0)
 		draw_line(base + aim * 34.0 + aim.orthogonal() * 14.0, base + aim * 34.0 - aim.orthogonal() * 14.0, Color(0.3, 0.2, 0.1), 3.0)
+	if cfg.shoot and ropes.is_empty() and bolts <= 0 and flying.is_empty() and not cfg.command:
+		var g := Rect2(SHOOTER + Vector2(-40, -84), Vector2(80, 10))
+		draw_rect(g, Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(g.position, Vector2(g.size.x * (1.0 - reload / cfg.reload), g.size.y)), Color(1, 0.8, 0.3))
+		draw_string(font, g.position + Vector2(-4, -6), "装填中…", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
 	for b in flying:
 		var t: float = b.t / b.dur
 		var pos: Vector2 = b.from.lerp(b.to, t)
@@ -938,6 +983,18 @@ func _str(pos: Vector2, s: String, size: int, c: Color, width := -1.0, align := 
 	draw_string(font, pos, s, align, width, size, c)
 
 
+func _harpoon_state() -> String:
+	if not ropes.is_empty():
+		return "刺さっている"
+	if not flying.is_empty():
+		return "飛んでいる"
+	if bolts > 0:
+		return "装填済み"
+	if cfg.command:
+		return "空（装填が必要）"
+	return "装填中 %.1f秒" % reload
+
+
 func _time_text() -> String:
 	if cfg.command:
 		return "日没まで %d分" % int(ceil(t_left))
@@ -954,7 +1011,7 @@ func _draw_hud(p: float) -> void:
 	draw_rect(Rect2(24, 64, 300 * (1.0 - p), 10), Color(1, 0.8, 0.3))
 	var info := "仲間 %d人　ロープ %d本" % [cfg.allies, ropes.size()]
 	if cfg.shoot:
-		info += "　矢 %d本" % bolts
+		info += "　ハープーン：" + _harpoon_state()
 	_str(Vector2(24, 104), info, 22, Color.WHITE)
 	var dm := distance_m()
 	var dc := Color(1, 0.9, 0.6)
@@ -979,12 +1036,12 @@ func _draw_hud(p: float) -> void:
 		if cfg.manual and not cfg.command:
 			_draw_pull_button()
 		if cfg.shoot and not cfg.command:
-			var ready := reload <= 0.0 and bolts > 0
+			var ready := bolts > 0 and ropes.is_empty() and flying.is_empty()
 			var cc := Color(1, 0.9, 0.3) if ready else Color(0.6, 0.6, 0.6)
 			draw_arc(mouse, 14.0, 0, TAU, 20, cc, 2.0)
 			draw_line(mouse - Vector2(20, 0), mouse + Vector2(20, 0), cc, 1.0)
 			draw_line(mouse - Vector2(0, 20), mouse + Vector2(0, 20), cc, 1.0)
-			if reload > 0.0:
+			if bolts <= 0 and ropes.is_empty() and reload > 0.0:
 				draw_arc(mouse, 18.0, -PI / 2, -PI / 2 + TAU * (1.0 - reload / cfg.reload), 20, cc, 3.0)
 	elif phase == "intro":
 		_panel(Rect2(290, 150, 700, 400))
@@ -992,7 +1049,7 @@ func _draw_hud(p: float) -> void:
 		var lines := ["日没まで 残り60分（行動ごとに時間を使う）" if cfg.command else "日没まで 残り1分",
 			"仲間 %d人（ロープを持てるのは%d本まで）" % [cfg.allies, cfg.allies]]
 		if cfg.shoot:
-			lines.append("ボウガンの矢 %d本" % cfg.bolts)
+			lines.append("ハープーンは1本。外れたり抜けたりすると装填に%d%s" % [int(cfg.reload), "分" if cfg.command else "秒"])
 		else:
 			lines.append("ロープは%d本、もう撃ち込んである" % cfg.pre)
 		lines.append("城の影からマスターを日なたへ引きずり出せ")
@@ -1042,10 +1099,9 @@ func _draw_commands() -> void:
 	var nxt := "マスター：%s　→ 次のターン：%s" % [ST_NAMES[st], _next_state_name()]
 	_str(Vector2(0, 600), nxt, 22, Color(1, 0.9, 0.7), 1280, HORIZONTAL_ALIGNMENT_CENTER)
 	for i in COMMANDS.size():
-		var c: Dictionary = COMMANDS[i]
+		var c: Dictionary = command_info(i)
 		var r := command_rect(i)
-		var shoot: bool = c.key == "heart" or c.key == "body"
-		var ok := busy <= 0.0 and not (shoot and bolts <= 0)
+		var ok: bool = c.ok
 		var hover := r.has_point(mouse) and ok
 		var bg := Color(0.35, 0.25, 0.15) if hover else Color(0.15, 0.12, 0.1, 0.9)
 		if busy > 0.0 and cmd == c.key:
@@ -1054,7 +1110,7 @@ func _draw_commands() -> void:
 		draw_rect(r, Color(1, 0.85, 0.4, 0.8 if ok else 0.3), false, 2.0)
 		var tc := Color.WHITE if ok else Color(0.5, 0.5, 0.5)
 		_str(r.position + Vector2(0, 34), "%d %s" % [i + 1, c.label], 22, tc, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-		_str(r.position + Vector2(0, 66), "%d分" % int(c.cost), 18, Color(1, 0.8, 0.4) if ok else Color(0.5, 0.5, 0.5), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		_str(r.position + Vector2(0, 66), c.get("note", "%d分" % int(c.cost)), 18, Color(1, 0.8, 0.4) if ok else Color(0.5, 0.5, 0.5), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _panel(r: Rect2) -> void:

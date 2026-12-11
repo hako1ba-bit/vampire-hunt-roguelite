@@ -10,7 +10,7 @@ var _bots = BOTS.new()
 
 func _init() -> void:
 	for mode in ["A", "B", "C", "D"]:
-		var styles := ["good", "late", "mash", "idle"] if mode != "D" else ["good", "greedy", "random"]
+		var styles: Array = ["good", "late", "mash", "idle"] if mode == "B" else (["good", "late", "body", "spam", "idle"] if mode != "D" else ["good", "greedy", "random"])
 		for style in styles:
 			var wins := 0
 			var left := 0.0
