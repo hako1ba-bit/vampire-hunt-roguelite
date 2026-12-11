@@ -7,8 +7,9 @@ const SFX := preload("res://scripts/sfx.gd")
 
 const DESCS := {
 	"A": "撃つ場所とタイミングだけを試す。仲間は自動で引き、暴れる時は手を緩める。腕や脚に刺さったロープは暴れると抜ける。息切れで腕が下がった一瞬だけ心臓を狙える",
-	"B": "綱引きだけを試す。ロープ3本は撃ち込み済み。長押しで引く。暴れている時に引くとロープが切れる。息切れした瞬間に引き始めると「今だ！」で大きく引ける",
-	"C": "撃つのと引くのを両方やる。矢が限られ、仲間の数しかロープを持てない。良い場所に当てて持ち替えつつ、暴れる時は緩め、息切れで引く",
+	"B": "綱引きだけを試す。ロープ3本は撃ち込み済み。リズムよく押して「せーの」で引く（連打は息が合わない）。暴れている時に引くとロープが切れる。息切れした瞬間なら「今だ！」",
+	"C": "撃つのと引くのを両方やる。矢が限られ、仲間の数しかロープを持てない。良い場所に当てて持ち替えつつ、暴れる時は引かず、息切れで引く",
+	"D": "コマンド式。考えている間は時間が止まり、行動ごとに日没までの時間を使う。マスターの次の動きを読んで、撃つ・引く・踏ん張るを選ぶ",
 }
 
 var sfx: Node
@@ -26,20 +27,20 @@ func _ready() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 	menu = VBoxContainer.new()
-	menu.position = Vector2(190, 50)
+	menu.position = Vector2(190, 30)
 	menu.custom_minimum_size = Vector2(900, 0)
-	menu.add_theme_constant_override("separation", 14)
+	menu.add_theme_constant_override("separation", 8)
 	add_child(menu)
 	_label("コア試作：日没までに引きずり出せ", 36, Color(1, 0.85, 0.4))
-	_label("ボウガンでロープを撃ち込み、城の影に潜むマスター・ヴァンパイアを日なたへ引きずり出す。1回1分。遊ばせ方を3通り用意したので、くらべてみてください。", 18, Color(0.85, 0.85, 0.9))
-	for m in ["A", "B", "C"]:
+	_label("ボウガンでロープを撃ち込み、城の影に潜むマスター・ヴァンパイアを日なたへ引きずり出す。1回1分。遊ばせ方を4通り（リアルタイム3つ・コマンド式1つ）用意したので、くらべてみてください。", 18, Color(0.85, 0.85, 0.9))
+	for m in ["A", "B", "C", "D"]:
 		var b := Button.new()
-		b.text = "%s（キー %d）" % [PLAY.MODES[m].name, ["A", "B", "C"].find(m) + 1]
-		b.add_theme_font_size_override("font_size", 26)
-		b.custom_minimum_size = Vector2(900, 52)
+		b.text = "%s（キー %d）" % [PLAY.MODES[m].name, ["A", "B", "C", "D"].find(m) + 1]
+		b.add_theme_font_size_override("font_size", 22)
+		b.custom_minimum_size = Vector2(900, 40)
 		b.pressed.connect(_start.bind(m))
 		menu.add_child(b)
-		_label(DESCS[m], 17, Color(0.8, 0.8, 0.85))
+		_label(DESCS[m], 16, Color(0.8, 0.8, 0.85))
 	if OS.has_feature("web"):
 		var back := Button.new()
 		back.text = "現行版（準備・討伐・防衛つき）を遊ぶ"
@@ -77,6 +78,6 @@ func _back() -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if play == null and e is InputEventKey and e.pressed and not e.echo:
-		var i := [KEY_1, KEY_2, KEY_3].find(e.keycode)
+		var i := [KEY_1, KEY_2, KEY_3, KEY_4].find(e.keycode)
 		if i >= 0:
-			_start(["A", "B", "C"][i])
+			_start(["A", "B", "C", "D"][i])

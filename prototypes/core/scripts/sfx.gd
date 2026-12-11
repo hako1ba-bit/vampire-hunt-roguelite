@@ -26,6 +26,8 @@ func _ready() -> void:
 	_streams["tick"] = _gen(0.06, _tick)
 	_streams["win"] = _gen(1.0, _win)
 	_streams["thud"] = _gen(0.25, _thud)
+	_streams["beat"] = _gen(0.4, _beat)
+	_streams["scrape"] = _gen(0.3, _scrape)
 
 
 func play(name: String, pitch := 1.0, vol_db := 0.0) -> void:
@@ -152,3 +154,19 @@ func _win(t: float, _s: Dictionary) -> float:
 	var f: float = notes[i]
 	var sq := 1.0 if fmod(t * f, 1.0) < 0.5 else -1.0
 	return sq * 0.18 * exp(-lt * (3.0 if i == 3 else 10.0))
+
+
+# 心音「ドクン」
+func _beat(t: float, _s: Dictionary) -> float:
+	var v := sin(TAU * 52.0 * t) * exp(-t * 28.0)
+	if t > 0.16:
+		var u := t - 0.16
+		v += sin(TAU * 46.0 * u) * exp(-u * 24.0) * 0.7
+	return v * 0.9
+
+
+# 地面を引きずる「ズザッ」
+func _scrape(t: float, s: Dictionary) -> float:
+	s.lp += (_noise() - s.lp) * 0.3
+	var grit := 1.0 if randf() < 0.3 else 0.4
+	return s.lp * grit * sin(PI * t / 0.3) * 0.8
