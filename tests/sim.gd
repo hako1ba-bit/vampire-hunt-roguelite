@@ -12,6 +12,8 @@ func _init() -> void:
 		var guard := 0
 		while g.phase != Game.Phase.CLEAR and g.phase != Game.Phase.GAMEOVER and guard < 2000:
 			guard += 1
+			while g.current_growth() != null:
+				g.choose_growth(g.rng.randi_range(0, g.growth_opts.size() - 1))
 			match g.phase:
 				Game.Phase.MORNING:
 					_morning(g)
@@ -79,11 +81,6 @@ func _morning(g: Game) -> void:
 	for u in sorted:
 		if g.party.size() < g.party_size():
 			g.party.append(u)
-	for c in ["attacker", "shooter", "priest"]:
-		for u in g.party:
-			if u.cls == c and g.money - g.class_up_cost(c) >= 40:
-				g.class_up(c)
-				break
 
 
 func _evening(g: Game) -> void:

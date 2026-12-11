@@ -13,7 +13,8 @@ var minutes := 0               # 07:00からの経過分
 var money := P.START_MONEY
 var roster: Array[Unit] = []   # 拠点にいる隊員（控え含む）
 var party: Array[Unit] = []    # 今日連れて行く仲間
-var class_lv := {"attacker": 1, "shooter": 1, "priest": 1}
+var growth_queue: Array[Unit] = []   # 成長を選ぶ順番待ち
+var growth_opts: Array = []          # いま選んでいる成長の候補
 var tavern: Array = []         # [{unit, cost}]
 var area := 0                  # 0 = 入口、DEPTH = マスターの部屋
 var enemies: Array = []        # 戦闘中の敵 [{type,name,hp,max_hp,atk,def}]
@@ -56,8 +57,8 @@ func say(t: String) -> void:
 func new_run() -> void:
 	meta.runs += 1
 	meta.save()
-	for c in class_lv:
-		class_lv[c] = 1 + meta.level("class_start")
+	growth_queue.clear()
+	growth_opts.clear()
 	wall_hp = wall_max()
 	roster.clear()
 	roster.append(Unit.create(_pick_name(), "attacker", 1))
@@ -190,25 +191,9 @@ func toggle_party(u: Unit) -> void:
 		party.append(u)
 
 
-func class_up_cost(c: String) -> int:
-	return P.CLASS_UP_COST * int(class_lv[c])
-
-
-func class_up(c: String) -> String:
-	if int(class_lv[c]) >= P.CLASS_LV_MAX:
-		return "上限"
-	var cost := class_up_cost(c)
-	if money < cost:
-		return "お金が足りない"
-	money -= cost
-	class_lv[c] = int(class_lv[c]) + 1
-	say("%sのクラス強化 Lv%d（攻撃力 %d）" % [P.CLASSES[c].name, class_lv[c], attack_of_class(c)])
-	return ""
-
-
-## 隊員1人の攻撃力（クラス強化＋特性）
+## 隊員1人の攻撃力（本人の成長＋特性）
 func attack_of(u: Unit) -> int:
-	var a := attack_of_class(u.cls)
+	var a := u.base_attack()
 	if u.has_trait("reckless"):
 		a += 3
 	if u.has_trait("grudge") and fallen_today > 0:
@@ -216,8 +201,43 @@ func attack_of(u: Unit) -> int:
 	return a
 
 
-func attack_of_class(c: String) -> int:
-	return int(P.CLASSES[c].atk) + (int(class_lv[c]) - 1) * P.CLASS_LV_ATK
+# ============================================================
+# 成長（Lvが上がった隊員が、成長を2択で選ぶ）
+# ============================================================
+func _queue_growth(u: Unit, ups: int) -> void:
+	u.pending_ups += ups
+	if not growth_queue.has(u):
+		growth_queue.append(u)
+
+
+## 今成長を選ぶ隊員（いなければ null）。候補は growth_opts。
+func current_growth() -> Unit:
+	while not growth_queue.is_empty():
+		var u: Unit = growth_queue[0]
+		if u.alive and u.pending_ups > 0:
+			if growth_opts.is_empty():
+				# 候補は「そのLvに上がった時点」のもの。何段も上がったら1段ずつ選ぶ
+				var keep := u.level
+				u.level = keep - u.pending_ups + 1
+				growth_opts = u.growth_options()
+				u.level = keep
+			return u
+		growth_queue.pop_front()
+		growth_opts.clear()
+	return null
+
+
+func choose_growth(i: int) -> void:
+	var u := current_growth()
+	if u == null:
+		return
+	var o: Dictionary = growth_opts[clampi(i, 0, growth_opts.size() - 1)]
+	u.apply_growth(o)
+	u.pending_ups -= 1
+	growth_opts.clear()
+	say("%sの成長：%s（%s）" % [u.uname, o.name, o.desc])
+	if u.pending_ups <= 0:
+		growth_queue.erase(u)
 
 
 func _roll_forecast() -> void:
@@ -553,7 +573,7 @@ func combat_round() -> Array:
 		var weak: bool = P.CLASSES[u.cls].weak == tgt.type
 		var dmg := maxf(1.0, attack_of(u) - float(tgt.def) * 0.5)
 		if weak:
-			dmg *= 2.0 if u.has_trait("hunter") else P.WEAK_MULT
+			dmg *= u.weak_mult()
 		if battle_round == 0 and u.has_trait("quick"):
 			dmg *= 1.5
 		var di := int(round(dmg))
@@ -568,7 +588,7 @@ func combat_round() -> Array:
 		acts.append(act)
 	# プリーストの回復
 	for u in alive_party():
-		var heal := int(P.CLASSES[u.cls].get("heal", 0))
+		var heal := u.heal_power()
 		if heal <= 0:
 			continue
 		var low: Unit = null
@@ -638,8 +658,10 @@ func _on_enemy_killed(e: Dictionary) -> void:
 	kills_today += 1
 	add_fame(Meta.FAME_PER_KILL)
 	for u in alive_party():
-		if u.gain_xp(int(d.xp)):
-			say("%sがLv%dに上がった！" % [u.uname, u.level])
+		var ups := u.gain_xp(int(d.xp), 1.0 + P.XP_MANUAL * meta.level("manual"))
+		if ups > 0:
+			_queue_growth(u, ups)
+			say("%sがLv%dに上がった！成長を選ぼう" % [u.uname, u.level])
 
 
 func _kill(u: Unit) -> void:

@@ -8,9 +8,16 @@ func _init() -> void:
 	main.speed = 50.0
 	var steps := 0
 	var shot := 0
+	var grown := false
 	while steps < 400:
 		steps += 1
 		var g: Game = main.game
+		if main.growth_overlay.visible:
+			if not grown:
+				grown = true
+				await _shot(main, "growth")
+			main._on_growth(0)
+			continue
 		match g.phase:
 			Game.Phase.MORNING:
 				if steps < 3:

@@ -19,13 +19,26 @@ const WEAK_LINE := 0.30           # 弱体ライン（これを切るとハー�
 const HEAL_BACK := 0.5            # 削った分の回復率（再戦時）
 const PARTY_SIZE := 2             # 連れて行く仲間の人数（永続強化で最大6）
 const PARTY_MAX := 6
-const CLASS_LV_ATK := 3           # クラス強化1段階あたりの攻撃力
-const CLASS_LV_MAX := 5           # クラス強化の上限
+# 仲間の成長（成長はその隊員だけのもの。クラス全体の強化はない）
+const XP_BASE := 25               # 次のLvまでの経験値 = XP_BASE × 今のLv
+const LV_ATK := 1                 # Lvごとに自動で上がる攻撃
+const LV_HP := 4                  # Lvごとに自動で上がる最大HP
+const GROW_ATK := 3               # 成長「腕を磨く」
+const GROW_HP := 10               # 成長「体を鍛える」
+const GROW_DEF := 2               # 成長「身のこなし」
+const GROW_HEAL := 3              # 成長「祈りを深める」（プリースト）
+const GROW_WEAK := 0.25           # 成長「急所を見抜く」（シューター）
+const XP_MANUAL := 0.2            # 永続強化「指南書」1段階あたりの経験値上乗せ
+const PROMOTE_LV := 5             # このLvで上位クラスに転職
+const PROMOTIONS := {
+	"attacker": {"name": "ヴァンガード", "atk": 4, "hp": 15, "desc": "攻撃+4・最大HP+15"},
+	"shooter": {"name": "スナイパー", "atk": 2, "hp": 5, "desc": "弱点ダメージがさらに+50%・攻撃+2"},
+	"priest": {"name": "ビショップ", "atk": 1, "hp": 10, "desc": "回復量が2倍・最大HP+10"},
+}
 
 # --- 最小版で追加した叩き台 ---
 const START_MONEY := 100
 const RESERVE_MAX := 3            # 宿舎に置ける控えの人数（宿泊施設で増える）
-const CLASS_UP_COST := 40         # × 現在のLv
 const LEFT_BEHIND_PER_AREA := 0.06  # 撤退時の取り残し確率（エリアごと）
 const DETACH_BASE := 0.30         # 巻き上げ中にワイヤーが外れる確率（基本）
 const DETACH_PER_MEMBER := 0.08   # 生きている仲間1人ごとに下がる分

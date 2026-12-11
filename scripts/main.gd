@@ -34,6 +34,8 @@ var prep_action: HBoxContainer
 var hunt_panel: HBoxContainer      # 討伐・防衛画面の下の操作ボタン列
 var cards: VBoxContainer          # 討伐画面の左：傭兵カード
 var ticker: RichTextLabel          # 画面下の1〜2行のログ
+var growth_overlay: Control
+var growth_box: VBoxContainer
 var log_overlay: Control           # 過去ログ
 var title: TitleScreen
 var speed := 1.0
@@ -254,6 +256,70 @@ func _build_ui() -> void:
 	bar.add_child(hunt_panel)
 	panel = hunt_panel
 	_build_log_overlay()
+	_build_growth_overlay()
+
+
+## 成長を選ぶ画面（Lvが上がった隊員ごとに出る）
+func _build_growth_overlay() -> void:
+	growth_overlay = Control.new()
+	growth_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	growth_overlay.visible = false
+	add_child(growth_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.75)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	growth_overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	growth_overlay.add_child(center)
+	growth_box = VBoxContainer.new()
+	growth_box.add_theme_constant_override("separation", 14)
+	growth_box.custom_minimum_size = Vector2(720, 0)
+	center.add_child(growth_box)
+
+
+func _show_growth() -> bool:
+	var u := game.current_growth()
+	if u == null:
+		growth_overlay.visible = false
+		return false
+	for c in growth_box.get_children():
+		c.queue_free()
+	var promote: bool = game.growth_opts.size() == 1 and game.growth_opts[0].id == "promote"
+	var head := "%s が Lv%d に上がった！" % [u.uname, u.level - u.pending_ups + 1]
+	var t := _label(growth_box, 30, head)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
+	var sub := _label(growth_box, 18, "上位クラスに転職できる！" if promote else "どう成長させる？（この隊員だけの成長。死ぬと失われる）")
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	growth_box.add_child(row)
+	var card := _card(u)
+	card.custom_minimum_size = Vector2(300, 0)
+	row.add_child(card)
+	var opts := VBoxContainer.new()
+	opts.add_theme_constant_override("separation", 12)
+	opts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(opts)
+	for i in game.growth_opts.size():
+		var o: Dictionary = game.growth_opts[i]
+		var b := Button.new()
+		b.text = "%s\n%s" % [o.name, o.desc]
+		b.custom_minimum_size = Vector2(360, 84)
+		b.add_theme_font_size_override("font_size", 20)
+		b.add_theme_color_override("font_color", Color(1, 0.9, 0.5) if promote else Color(0.9, 1, 0.9))
+		b.pressed.connect(_on_growth.bind(i))
+		opts.add_child(b)
+	growth_overlay.visible = true
+	growth_overlay.move_to_front()
+	return true
+
+
+func _on_growth(i: int) -> void:
+	game.choose_growth(i)
+	refresh()
 
 
 ## 過去ログ（戦闘が終わったあとにボタンで開く）
@@ -646,8 +712,13 @@ func _card(u: Unit) -> PanelContainer:
 	bar.add_theme_stylebox_override("background", bgs)
 	v.add_child(bar)
 	_label(v, 15, "HP %d/%d　攻撃%d　防御%d" % [u.hp, u.max_hp, game.attack_of(u), u.defense])
-	var w := _label(v, 14, "%sに強い" % _weak_name(P.CLASSES[u.cls].weak))
+	var w := _label(v, 14, "%sに強い%s" % [_weak_name(P.CLASSES[u.cls].weak),
+		"" if u.level >= Unit.LEVEL_MAX else "　次のLvまで %d" % (u.xp_to_next() - u.xp)])
 	w.add_theme_color_override("font_color", Color(1, 0.7, 0.4))
+	if not u.growth_log.is_empty():
+		var gl := _label(v, 13, "成長：" + "・".join(u.growth_log))
+		gl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		gl.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
 	for t in u.traits:
 		var d: Dictionary = P.TRAITS[t]
 		var tl := _label(v, 14, "特性：%s（%s）" % [d.name, d.desc])
@@ -661,7 +732,7 @@ func _hint() -> String:
 		Game.Phase.MORNING:
 			if game.party.is_empty():
 				return "次にやること：連れて行く仲間にチェックを入れる。誰もいなければ酒場の無料の傭兵を雇おう"
-			return "次にやること：仲間・雇用・クラス強化を整えて「出発する」。今夜の予告も見ておこう"
+			return "次にやること：連れて行く仲間を選び、酒場で雇って「出発する」。今夜の予告も見ておこう"
 		Game.Phase.DUNGEON:
 			if busy:
 				return "オートで戦闘中"
@@ -710,6 +781,7 @@ func refresh() -> void:
 		Game.Phase.CLEAR, Game.Phase.GAMEOVER:
 			_panel_end()
 	_use(hunt_panel)
+	_show_growth()
 
 
 func _main_action(text: String, cb: Callable, disabled: bool = false) -> void:
@@ -738,7 +810,7 @@ func _panel_morning() -> void:
 	prep_title.text = "%d日目　朝の準備（拠点）" % game.day
 	prep_hint.text = _hint() + "\n今夜の予告：%s" % game.forecast_text()
 	_tab_bar([["party", "仲間（出撃 %d/%d）" % [game.party.size(), game.party_size()]],
-		["tavern", "酒場（%d人）" % game.tavern.size()], ["class", "クラス強化"],
+		["tavern", "酒場（%d人）" % game.tavern.size()],
 		["fame", "名声・永続強化（%d）" % meta.fame]], morning_tab, func(k): morning_tab = k)
 	_use(tab_box)
 	match morning_tab:
@@ -746,8 +818,6 @@ func _panel_morning() -> void:
 			_tab_party()
 		"tavern":
 			_tab_tavern()
-		"class":
-			_tab_class()
 		"fame":
 			_panel_meta()
 	_main_action("▶ 出発する（07:00）" if not game.party.is_empty() else "仲間を選んでください",
@@ -827,7 +897,7 @@ func _tab_party() -> void:
 
 func _tab_tavern() -> void:
 	_header("酒場（隊員 %d/%d人）" % [game.roster.size(), game.roster_max()], "run")
-	_text("顔ぶれは毎朝変わる。1人は無料。攻撃力はクラス強化で決まる（雇う前に強化しても反映される）", 14, RUN_COL)
+	_text("顔ぶれは毎朝変わる。1人は無料。Lv2以上の傭兵は、成長を選び済みの状態でやって来る", 14, RUN_COL)
 	var g := _grid()
 	for i in range(game.tavern.size()):
 		var t: Dictionary = game.tavern[i]
@@ -841,37 +911,7 @@ func _tab_tavern() -> void:
 		_text("今日の候補はもういない", 15, RUN_COL)
 
 
-func _tab_class() -> void:
-	_header("クラス強化", "run")
-	_text("そのクラス全員の攻撃力が上がる（酒場の傭兵にもすぐ反映）。隊員が死んでも残るが、ランが終わると消える", 14, RUN_COL)
-	var g := _grid()
-	for cl in P.CLASSES:
-		var d: Dictionary = P.CLASSES[cl]
-		var lv := int(game.class_lv[cl])
-		var c := _card_box(d.color)
-		c.custom_minimum_size = Vector2(295, 0)
-		var v := c.get_child(0)
-		_label(v, 18, "%s　Lv%d/%d" % [d.name, lv, P.CLASS_LV_MAX])
-		_label(v, 15, "攻撃 %d（1段階で+%d）" % [game.attack_of_class(cl), P.CLASS_LV_ATK])
-		var w := _label(v, 14, "%sに強い" % _weak_name(d.weak))
-		w.add_theme_color_override("font_color", Color(1, 0.7, 0.4))
-		if d.has("heal"):
-			_label(v, 14, "毎ラウンド仲間を%d回復" % int(d.heal))
-		var names: Array = []
-		for u in game.roster:
-			if u.cls == cl:
-				names.append(u.uname)
-		var nl := _label(v, 13, "所属：%s" % ("、".join(names) if names.size() > 0 else "なし"))
-		nl.add_theme_color_override("font_color", Color(0.75, 0.75, 0.8))
-		if lv < P.CLASS_LV_MAX:
-			_card_button(c, "強化する（%dG）" % game.class_up_cost(cl), func(): _msg(game.class_up(cl)),
-				game.money < game.class_up_cost(cl))
-		else:
-			_label(v, 14, "上限")
-		g.add_child(c)
-
-
-## 隊員の表示。攻撃力はクラス強化から決まる
+## 隊員の表示（攻撃力は本人の成長と特性から）
 func _ulabel(u: Unit) -> String:
 	return "%s（%s Lv%d）HP%d/%d 攻撃%d 特性:%s" % [u.uname, u.class_name_ja(), u.level, u.hp, u.max_hp,
 		game.attack_of(u), u.traits_text()]
@@ -1178,7 +1218,7 @@ func _panel_end() -> void:
 	_text("これまで %d回挑戦、%d回クリア" % [meta.runs, meta.clears], 15, Color(0.8, 0.8, 0.85))
 	_use(prep_cols[1])
 	_header("失うもの", "run")
-	for t in ["お金（%dG）" % game.money, "隊員とレベル（%d人）" % game.roster.size(), "クラス強化",
+	for t in ["お金（%dG）" % game.money, "隊員とその成長（%d人）" % game.roster.size(),
 			"防衛設備（防壁・射撃台・結界）"]:
 		_text("・" + t, 16, RUN_COL)
 	_use(prep_cols[2])
