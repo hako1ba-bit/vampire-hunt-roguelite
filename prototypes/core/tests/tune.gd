@@ -10,7 +10,7 @@ func _init() -> void:
 	for k in range(1, args.size()):
 		var pull := float(args[k])
 		var line := "%s pull=%.2f" % [mode, pull]
-		for style in (["good", "late", "lateS", "lateT", "mash"] if mode != "D" else ["good", "greedy", "random"]):
+		for style in (["good", "late", "body", "spam"] if mode != "D" else ["good", "greedy", "random"]):
 			var wins := 0
 			var left := 0.0
 			for i in 24:
