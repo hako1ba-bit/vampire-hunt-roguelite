@@ -32,7 +32,7 @@ var left_area := 0
 var left_day := 0
 
 # 拠点
-var fac_lv := {"wall": 1, "tower": 0, "ward": 0}
+var fac_lv := {"wall": 1, "tower": 1, "ward": 1}   # 防衛設備は最初から全部Lv1
 var wall_hp := P.WALL_HP
 var breaches := 0
 var forecast := {}             # 今夜の軍団の内訳 {type: 割合}
