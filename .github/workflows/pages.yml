@@ -42,6 +42,16 @@ jobs:
           sed -i "s/index\.pck/index-$SHA.pck/g" build/web/index.html
           grep -o "index-$SHA.pck" build/web/index.html | head -2
           ls -la build/web
+      - name: コア試作を /core/ に書き出す
+        run: |
+          SHA=${GITHUB_SHA::7}
+          sed -i "s/const BUILD := \"dev\"/const BUILD := \"$SHA\"/" prototypes/core/scripts/main.gd
+          mkdir -p build/web/core
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path prototypes/core --import --quit || true
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path prototypes/core --export-release "Web" "$GITHUB_WORKSPACE/build/web/core/index.html"
+          cp build/web/core/index.pck build/web/core/index-$SHA.pck
+          sed -i "s/index\.pck/index-$SHA.pck/g" build/web/core/index.html
+          ls -la build/web/core
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
