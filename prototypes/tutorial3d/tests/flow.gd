@@ -54,8 +54,7 @@ func _process(delta: float) -> bool:
 			if int(m.st_t * 10) % 7 == 0: inp.fire = true
 			if m.st_t > 5.0: _shot("05_retrieve")
 		S.SPAN:
-			inp.lmb = true
-			inp.drag = 900.0 * delta
+			inp.r = true
 			if m.span > 0.5: _shot("06_span")
 		S.SEAT, S.CLIP:
 			inp.r = true

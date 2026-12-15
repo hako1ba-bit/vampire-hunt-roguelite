@@ -17,6 +17,31 @@ var strain := 0.0
 var resist := false
 var sun_dist := 0.0
 var status_text := ""
+var controls_on := true
+var shown: Array = []      # 出てきた操作の順
+var active: Array = []     # 今使う操作
+
+const CONTROLS := {
+	"look": ["マウス", "見回す"],
+	"ads": ["右クリック長押し", "構える"],
+	"fire": ["左クリック", "撃つ"],
+	"breath": ["Shift長押し", "息を止める（揺れが収まる・長くは続かない）"],
+	"move": ["WASD", "少し動ける"],
+	"reel": ["R長押し", "ワイヤーを巻いて矢を回収"],
+	"gun": ["左クリック", "ハンドガン（回収中だけ）"],
+	"span": ["R長押し", "弦を引く"],
+	"seat": ["R", "矢をつがえる"],
+	"clip": ["R", "ワイヤーを留める"],
+	"winch": ["R長押し", "ウィンチを巻く（暴れている間は離す）"],
+}
+var _new_t := {}
+
+
+func add_control(k: String) -> void:
+	if k in shown:
+		return
+	shown.append(k)
+	_new_t[k] = 2.0
 var ammo_text := ""
 
 var _sub: Label
@@ -106,6 +131,8 @@ func center(text: String, sec := -1.0) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	for k in _new_t.keys():
+		_new_t[k] = maxf(_new_t[k] - delta, 0.0)
 	if _sub_t > 0.0:
 		_sub_t -= delta
 		_sub.modulate.a = clampf(_sub_t / 0.5, 0.0, 1.0)
@@ -127,6 +154,22 @@ func _draw() -> void:
 		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
 			draw_line(c + d * gap, c + d * (gap + len), col, 2.0)
 		draw_circle(c, 1.6, col)
+	# 操作説明（左端）
+	if controls_on and shown.size() > 0:
+		var f0 := get_theme_default_font()
+		var y := 150.0
+		draw_rect(Rect2(16, y - 26, 400, 26 * shown.size() + 18), Color(0, 0, 0, 0.42))
+		draw_string(f0, Vector2(28, y - 6), "操作", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.7, 0.7, 0.75))
+		for k in shown:
+			y += 26.0
+			var on: bool = k in active
+			var a := 1.0 if on else 0.4
+			var nt: float = _new_t.get(k, 0.0)
+			var kc := Color(1.0, 0.85, 0.4, a)
+			if nt > 0.0:
+				kc = kc.lerp(Color(1, 1, 1, 1), 0.5 + 0.5 * sin(_t * 12.0))
+			draw_string(f0, Vector2(28, y), CONTROLS[k][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, kc)
+			draw_string(f0, Vector2(170, y), CONTROLS[k][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.92, 0.92, 0.95, a))
 	# 体力（左下）
 	var x0 := 40.0
 	var y0 := size.y - 60.0
