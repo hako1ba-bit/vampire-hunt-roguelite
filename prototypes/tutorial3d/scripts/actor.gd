@@ -8,7 +8,11 @@ var _head: BoneAttachment3D
 
 
 func setup(file: String, tint: Color, keep: Array = [], scale_by := 1.0) -> void:
-	model = load("res://assets/chars/%s.glb" % file).instantiate()
+	setup_file("res://assets/chars/%s.glb" % file, tint, scale_by, keep)
+
+
+func setup_file(path: String, tint: Color, scale_by := 1.0, keep: Array = []) -> void:
+	model = load(path).instantiate()
 	add_child(model)
 	model.scale = Vector3.ONE * scale_by
 	anim = model.find_child("AnimationPlayer", true, false)

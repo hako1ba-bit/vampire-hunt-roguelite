@@ -8,6 +8,7 @@ const WORLD := preload("res://scripts/world.gd")
 const VIEW := preload("res://scripts/viewmodel.gd")
 const BAT := preload("res://scripts/bat.gd")
 const HUD := preload("res://scripts/hud.gd")
+const HEART := Vector3(0.09, 0.13, 0.15)   # 胸の骨から心臓（左胸の表面）まで。マスターのモデル単位
 const SFX := preload("res://scripts/sfx.gd")
 const CUTIN := preload("res://scripts/cutin.gd")
 
@@ -548,7 +549,7 @@ func _shoot(second: bool) -> void:
 	else:
 		# 二発目は必ず心臓の辺りを射抜く
 		focus = 0.0
-		var heart: Vector3 = world.master.bone_global("chest") + Vector3(0.12, 0.15, 0.25) * world.master.model.scale.x
+		var heart: Vector3 = world.master.bone_global("chest") + HEART * world.master.model.scale.x
 		bolt_target = heart
 		dir = (heart - from).normalized()
 		_go(St.FLIGHT2)
@@ -582,7 +583,7 @@ func _fly(delta: float) -> void:
 	_fly_dist += step
 	if st == St.FLIGHT2:
 		# 心臓の位置へ確実に届かせる（体が動いても追いかける）
-		bolt_target = world.master.bone_global("chest") + Vector3(0.12, 0.15, 0.25) * world.master.model.scale.x
+		bolt_target = world.master.bone_global("chest") + HEART * world.master.model.scale.x
 		bolt_dir = (bolt_target - from).normalized()
 		_face_bolt()
 		to = from + bolt_dir * step
@@ -987,7 +988,7 @@ func _betray(delta: float) -> void:
 		hud.hurt = 0.5
 	if st_t > 3.9:
 		# 顔を見上げさせる
-		var face: Vector3 = m.global_position + Vector3(0, 3.2, 0)
+		var face: Vector3 = m.bone_global("head") + Vector3(0, 0.13 * m.model.scale.x, 0)
 		var dir := (face - cam.global_position).normalized()
 		var want_pitch := asin(clampf(dir.y, -1, 1))
 		var want_yaw := atan2(-dir.x, -dir.z)
@@ -1173,9 +1174,9 @@ func _master_points() -> Array:
 	var a: Node3D = world.master
 	var s: float = a.model.scale.x
 	return [
-		[a.bone_global("head") + Vector3(0, 0.42 * s, 0.05 * s), 0.42 * s],
-		[a.bone_global("chest") + Vector3(0, 0.1 * s, 0), 0.34 * s],
-		[a.bone_global("hips") + Vector3(0, 0.1 * s, 0), 0.32 * s],
+		[a.bone_global("head") + Vector3(0, 0.13 * s, 0), 0.15 * s],
+		[a.bone_global("chest") + Vector3(0, 0.1 * s, 0), 0.24 * s],
+		[a.bone_global("hips") + Vector3(0, 0.05 * s, 0), 0.22 * s],
 	]
 
 
