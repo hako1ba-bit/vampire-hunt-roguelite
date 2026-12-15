@@ -23,7 +23,7 @@ const DROOP := 0.012         # 構えていると重さで銃口が下がる（�
 const BREATH_HOLD := 2.5     # 息を止められる秒数
 const BOLT_SPEED := 38.0
 const RETRIEVE_SPEED := 2.0  # 外した矢を巻き戻す速さ m/秒
-const SPAN_PIXELS := 1900.0  # 弦を引き切るのに必要なマウスの移動量
+const SPAN_TIME := 4.5       # R長押しで弦を引き切るまでの秒数
 const SEAT_TIME := 1.3
 const CLIP_TIME := 0.9
 const BITE_DAMAGE := 6.0
@@ -77,10 +77,8 @@ var _fly_dist := 0.0
 
 # 装填
 var span := 0.0
-var span_idle := 0.0
 var seat := 0.0
 var clip := 0.0
-var seat_pause := 0.0
 var gun_ammo := GUN_MAG
 var gun_reload := 0.0
 
@@ -308,15 +306,47 @@ func start() -> void:
 	_go(St.INTRO)
 
 
+## 画面左に出す操作説明。出てきた操作を足していき、今使うものを明るくする
+func _controls(s: St) -> void:
+	var now: Array = []
+	match s:
+		St.INTRO, St.AIM1, St.AIM2:
+			for k in ["look", "ads", "fire", "breath", "move"]:
+				hud.add_control(k)
+			now = ["look", "ads", "fire", "breath", "move"]
+		St.RETRIEVE:
+			hud.add_control("reel")
+			hud.add_control("gun")
+			now = ["look", "reel", "gun", "move"]
+		St.SPAN:
+			hud.add_control("span")
+			now = ["span"]
+		St.SEAT:
+			hud.add_control("seat")
+			now = ["seat"]
+		St.CLIP:
+			hud.add_control("clip")
+			now = ["clip"]
+		St.WINCH:
+			hud.add_control("winch")
+			now = ["look", "winch"]
+		St.FLIGHT1, St.FLIGHT2, St.MISSED, St.HITREACT:
+			now = ["look"]
+		St.BETRAY, St.DEATH, St.PRIEST, St.END:
+			hud.controls_on = false
+	hud.active = now
+
+
 func _go(s: St) -> void:
 	st = s
 	st_t = 0.0
+	_controls(s)
 	match s:
 		St.RETRIEVE:
 			_reload_start = _clock
 			hud.prompt("R長押し：ワイヤーを巻いて矢を回収　／　左クリック：ハンドガン")
 		St.SPAN:
-			hud.prompt("左クリックを押したまま、マウスを手前に引いて弦を引け")
+			hud.prompt("R長押し：弦を引く")
 		St.SEAT:
 			hud.prompt("R：鉄の大矢をつがえる")
 		St.CLIP:
@@ -641,19 +671,15 @@ func _drag_bolt_home(delta: float) -> void:
 
 func _span(delta: float) -> void:
 	view.pose = view.Pose.LOADING
-	if inp.lmb and inp.drag > 0.0:
-		span += inp.drag / SPAN_PIXELS
-		span_idle = 0.0
+	if inp.r:
+		span += delta / SPAN_TIME
 		view.strain = 1.0
 		_creak_t -= delta
 		if _creak_t <= 0.0:
 			_creak_t = 0.25
 			sfx.play("creak", 0.7 + span * 0.5, -4.0)
 	else:
-		span_idle += delta
 		view.strain = 0.0
-		if span_idle > 0.35 and span < 1.0:
-			span = maxf(span - delta * 0.06, 0.0)
 	span = clampf(span, 0.0, 1.0)
 	view.string_pull = span
 	hud.bar_value = span
@@ -674,9 +700,7 @@ func _span(delta: float) -> void:
 
 func _seat(delta: float) -> void:
 	view.pose = view.Pose.LOADING
-	if seat_pause > 0.0:
-		seat_pause -= delta
-	elif seat > 0.0 or inp.r_pressed or inp.r:
+	if seat > 0.0 or inp.r_pressed or inp.r:
 		if seat == 0.0:
 			sfx.play("scrape", 1.4, -6.0)
 		seat = minf(seat + delta / SEAT_TIME, 1.0)
@@ -1055,11 +1079,6 @@ func _on_bit(b: Node3D) -> void:
 	pitch += randf_range(-0.04, 0.04)
 	sfx.play("bite", randf_range(0.9, 1.1), 2.0)
 	sfx.play("squeak", randf_range(1.1, 1.3), -2.0)
-	if st == St.SPAN:
-		span = maxf(span - 0.14, 0.0)
-		hud.say("", "噛まれて弦がずり戻った！", 1.6)
-	elif st == St.SEAT:
-		seat_pause = 0.6
 	if bats.size() > 0 and randf() < 0.4:
 		_nobles_laugh()
 
