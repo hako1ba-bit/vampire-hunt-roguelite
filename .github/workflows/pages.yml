@@ -52,6 +52,16 @@ jobs:
           cp build/web/core/index.pck build/web/core/index-$SHA.pck
           sed -i "s/index\.pck/index-$SHA.pck/g" build/web/core/index.html
           ls -la build/web/core
+      - name: チュートリアル戦（3D試作）を /tutorial/ に書き出す
+        run: |
+          SHA=${GITHUB_SHA::7}
+          sed -i "s/const BUILD := \"dev\"/const BUILD := \"$SHA\"/" prototypes/tutorial3d/scripts/main.gd
+          mkdir -p build/web/tutorial
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path prototypes/tutorial3d --import --quit || true
+          ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path prototypes/tutorial3d --export-release "Web" "$GITHUB_WORKSPACE/build/web/tutorial/index.html"
+          cp build/web/tutorial/index.pck build/web/tutorial/index-$SHA.pck
+          sed -i "s/index\.pck/index-$SHA.pck/g" build/web/tutorial/index.html
+          ls -la build/web/tutorial
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
