@@ -1,6 +1,6 @@
 extends Control
 ## 漫画のコマのように画面の端へ差し込む「ダンジョンの外」のカット。
-## 外のジープに残った仲間が、ウィンチでワイヤーを巻いている。
+## 外のジープに残った仲間が、電動ウィンチのケーブル付きリモコンのボタンを押して巻いている。
 
 const ACTOR := preload("res://scripts/actor.gd")
 const W := 400
@@ -20,6 +20,9 @@ var _cam: Camera3D
 var _slide := 0.0
 var _t := 0.0
 var _mate_anim := ""
+var _remote: Node3D
+var _btn: MeshInstance3D
+var _cable_mesh: ImmediateMesh
 
 
 func _ready() -> void:
@@ -134,10 +137,28 @@ func _build_outside() -> void:
 	root.add_child(_mate)
 	_mate.setup("Knight", Color(0.9, 0.85, 0.8), [], 1.0)
 	_mate.position = Vector3(1.05, 0, 1.75)
-	_mate.rotation.y = -PI * 0.5
+	_mate.rotation.y = 2.2
 	_mate.set_loop("Idle", true)
 	_mate.play("Idle")
 	_mate_anim = "Idle"
+	# 右手にケーブル付きのリモコン（重機によくある押しボタン式）
+	var hand := BoneAttachment3D.new()
+	hand.bone_name = "handslot.r"
+	_mate.skel.add_child(hand)
+	_remote = Node3D.new()
+	_remote.scale = Vector3.ONE * 1.6
+	hand.add_child(_remote)
+	_box(_remote, Vector3(0.16, 0.32, 0.1), Vector3(0, 0.05, 0), _mat(Color(0.95, 0.75, 0.1), 0.6))
+	_btn = _box(_remote, Vector3(0.07, 0.07, 0.04), Vector3(0, 0.12, 0.06), _mat(Color(0.1, 0.6, 0.15), 0.5))
+	_box(_remote, Vector3(0.07, 0.07, 0.04), Vector3(0, 0.0, 0.06), _mat(Color(0.75, 0.1, 0.1), 0.5))
+	_cable_mesh = ImmediateMesh.new()
+	var cable := MeshInstance3D.new()
+	cable.mesh = _cable_mesh
+	var cm := StandardMaterial3D.new()
+	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cm.albedo_color = Color(0.05, 0.05, 0.05)
+	cable.material_override = cm
+	root.add_child(cable)
 	_cam = Camera3D.new()
 	_cam.fov = 48
 	root.add_child(_cam)
@@ -156,14 +177,26 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	_drum.rotate_x(-winding * delta * 9.0)
+	# ボタンを押している間は緑のボタンが沈む
+	_btn.position.z = 0.04 if winding > 0.05 else 0.06
 	var want := "Idle"
-	if winding > 0.05:
-		want = "Interact"
 	if straining:
 		want = "Block_Hit" if winding > 0.05 else "Blocking"
+	# リモコンからウィンチまでのケーブル（たるませる）
+	_cable_mesh.clear_surfaces()
+	var a: Vector3 = _remote.global_position
+	var b: Vector3 = _drum.global_position + Vector3(0.4, 0, 0)
+	_cable_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for i in 13:
+		var t := i / 12.0
+		var p := a.lerp(b, t)
+		p.y -= sin(t * PI) * 0.45
+		p.y = maxf(p.y, 0.02)
+		_cable_mesh.surface_add_vertex(p)
+	_cable_mesh.surface_end()
 	if want != _mate_anim:
 		_mate.set_loop(want, true)
-		_mate.play(want, 0.15, 1.6 if want == "Interact" else 1.0)
+		_mate.play(want, 0.15)
 		_mate_anim = want
 	# 持っていかれそうなときはジープごと揺れる
 	_jeep.position.x = sin(_t * 40.0) * 0.03 if straining else 0.0
@@ -202,9 +235,9 @@ class Overlay extends Control:
 		if host.straining:
 			sfx_txt = "ギギギッ"
 		elif w > 0.05:
-			sfx_txt = "ガリガリ"
+			sfx_txt = "ウィィィン"
 		if sfx_txt != "":
-			var p := Vector2(r.size.x - 130, 44.0 + sin(float(host._t) * 20.0) * 2.0)
+			var p := Vector2(r.size.x - 175, 44.0 + sin(float(host._t) * 20.0) * 2.0)
 			draw_string_outline(f, p, sfx_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, 8, Color(1, 1, 1))
 			draw_string(f, p, sfx_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(0.7, 0.05, 0.05))
 	func _process(_d: float) -> void:

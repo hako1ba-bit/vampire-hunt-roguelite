@@ -229,7 +229,7 @@ func _build_title(layer: CanvasLayer) -> void:
 	box.add_theme_constant_override("separation", 14)
 	title.add_child(box)
 	_tl(box, "チュートリアル戦（3D試作）", 40, Color(0.95, 0.3, 0.3))
-	_tl(box, "ここへ来るまでの激闘で仲間は全員倒れ、自分も深手を負った。\nそれでも、マスター・ヴァンパイアの玉座の間に、ひとりでたどり着いた。\n手にあるのは、巨大で重いボウガンと鉄の大矢が一本。矢のワイヤーは城の外、ジープ番に残った仲間のウィンチにつながっている。", 20, Color(0.85, 0.85, 0.9))
+	_tl(box, "ここへ来るまでの激闘で仲間は全員倒れ、自分も深手を負った。\nそれでも、マスター・ヴァンパイアの玉座の間に、ひとりでたどり着いた。\n手にあるのは、巨大で重いボウガンと鉄の大矢が一本。矢のワイヤーは城の外、ジープ番に残った仲間が電動ウィンチで巻く。", 20, Color(0.85, 0.85, 0.9))
 	_tl(box, "マウス：見回す　　右クリック長押し：構える　　左クリック：撃つ\nShift長押し：息を止める（揺れが収まる。長くは続かない）\nR：ウィンチ／装填　　WASD：少し動ける　　Esc：一時停止", 18, Color(1.0, 0.85, 0.5))
 	_tl(box, "\nクリックで始める", 28, Color(1, 1, 1))
 	_tl(box, "版 %s ・ 3Dモデル：KayKit (Kay Lousberg, CC0)" % BUILD, 14, Color(0.5, 0.5, 0.55))
@@ -639,7 +639,7 @@ func _retrieve(delta: float) -> void:
 	cutin.showing = inp.r
 	cutin.winding = 1.0 if winding else 0.0
 	cutin.straining = false
-	cutin.text = "了解、巻くぞ！" if st_t < 6.0 else "急げよ……！"
+	cutin.text = "了解、スイッチ入れるぞ！" if st_t < 6.0 else "急げよ……！"
 	if winding:
 		view.reel_speed = 14.0
 		_ratchet_t -= delta
@@ -888,7 +888,7 @@ func _winch(delta: float) -> void:
 	cutin.showing = pulling or resist
 	cutin.winding = tension if pulling else 0.0
 	cutin.straining = resist
-	cutin.text = "持っていかれる……！" if resist else ("重てえ……！ 動け……！" if pulling else "")
+	cutin.text = "持っていかれる……！" if resist else ("モーターが唸ってる……！ 動け……！" if pulling else "")
 	stats.pulled = maxf(stats.pulled, pull)
 	view.strain = tension * (1.5 if resist else 0.6)
 	wire_vib = tension * (0.05 if resist else 0.015)
