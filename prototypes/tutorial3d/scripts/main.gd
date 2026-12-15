@@ -9,6 +9,7 @@ const VIEW := preload("res://scripts/viewmodel.gd")
 const BAT := preload("res://scripts/bat.gd")
 const HUD := preload("res://scripts/hud.gd")
 const SFX := preload("res://scripts/sfx.gd")
+const CUTIN := preload("res://scripts/cutin.gd")
 
 enum St { TITLE, INTRO, AIM1, FLIGHT1, MISSED, RETRIEVE, SPAN, SEAT, CLIP, AIM2, FLIGHT2, HITREACT, WINCH, BETRAY, DEATH, PRIEST, END }
 
@@ -17,8 +18,13 @@ const EYE := 1.6
 const MOUSE_SENS := 0.0022
 const FOV_HIP := 74.0
 const FOV_ADS := 46.0
-const SWAY_HIP := 0.045      # エイムの揺れ（ラジアン）
-const SWAY_ADS := 0.03
+const SWAY_HIP := 0.15       # 一発目のエイムの揺れ（ラジアン）。手負いで支えきれず、まず当たらない
+const SWAY_ADS := 0.12
+const SWAY2_HIP := 0.035     # 二発目（息が整った）
+const SWAY2_ADS := 0.025
+const BAT_COUNT := 2         # 一度に出るコウモリ
+const BAT_RESPAWN := 20.0    # 全滅させてから次が来るまでの秒数
+const BITE_PAUSE := 1.2      # 噛まれると回収・装填がこの秒数止まる
 const DROOP := 0.012         # 構えていると重さで銃口が下がる（ラジアン/秒）
 const BREATH_HOLD := 2.5     # 息を止められる秒数
 const BOLT_SPEED := 38.0
@@ -43,6 +49,8 @@ var hud: Control
 var sfx: Node
 var title: Control
 var pause_box: Control
+var cutin: Control
+var _cut_hold := 0.0
 var lamp: OmniLight3D
 var face_light: OmniLight3D
 var _hitstop_until := 0
@@ -57,7 +65,14 @@ var holding_breath := false
 var ads_v := 0.0
 var shake := 0.0
 var recoil := 0.0
-var hp := 100.0
+var hp := 55.0
+var focus := 0.0           # 二発目：構え続けると揺れが収まり時間がゆっくりになる
+var jerk := Vector2.ZERO
+var jerk_to := Vector2.ZERO
+var jerk_t := 0.0
+var reload_pause := 0.0
+var bats_on := false
+var bat_wipe := -999.0
 var beat_t := 0.0
 
 # 矢とワイヤー
@@ -74,6 +89,7 @@ var wire_vib := 0.0
 var chest_att: BoneAttachment3D
 var _near_miss := false
 var _fly_dist := 0.0
+var bolt_target := Vector3.ZERO
 
 # 装填
 var span := 0.0
@@ -147,6 +163,9 @@ func _ready() -> void:
 	add_child(layer)
 	hud = HUD.new()
 	layer.add_child(hud)
+	cutin = CUTIN.new()
+	layer.add_child(cutin)
+	cutin.position = Vector2(846, 296)
 	_build_title(layer)
 	var p := Pauser.new()
 	p.main = self
@@ -210,7 +229,7 @@ func _build_title(layer: CanvasLayer) -> void:
 	box.add_theme_constant_override("separation", 14)
 	title.add_child(box)
 	_tl(box, "チュートリアル戦（3D試作）", 40, Color(0.95, 0.3, 0.3))
-	_tl(box, "マスター・ヴァンパイアの玉座の間に、ひとりでたどり着いた。\n手にあるのは、巨大で重いボウガンと、ワイヤー付きの鉄の大矢が一本だけ。", 20, Color(0.85, 0.85, 0.9))
+	_tl(box, "ここへ来るまでの激闘で仲間は全員倒れ、自分も深手を負った。\nそれでも、マスター・ヴァンパイアの玉座の間に、ひとりでたどり着いた。\n手にあるのは、巨大で重いボウガンと鉄の大矢が一本。矢のワイヤーは城の外、ジープ番に残った仲間のウィンチにつながっている。", 20, Color(0.85, 0.85, 0.9))
 	_tl(box, "マウス：見回す　　右クリック長押し：構える　　左クリック：撃つ\nShift長押し：息を止める（揺れが収まる。長くは続かない）\nR：ウィンチ／装填　　WASD：少し動ける　　Esc：一時停止", 18, Color(1.0, 0.85, 0.5))
 	_tl(box, "\nクリックで始める", 28, Color(1, 1, 1))
 	_tl(box, "版 %s ・ 3Dモデル：KayKit (Kay Lousberg, CC0)" % BUILD, 14, Color(0.5, 0.5, 0.55))
@@ -344,7 +363,7 @@ func _go(s: St) -> void:
 	match s:
 		St.RETRIEVE:
 			_reload_start = _clock
-			hud.prompt("R長押し：ワイヤーを巻いて矢を回収　／　左クリック：ハンドガン")
+			hud.prompt("R長押し：無線で合図して、外のジープのウィンチで矢を回収　／　左クリック：ハンドガン")
 		St.SPAN:
 			hud.prompt("R長押し：弦を引く")
 		St.SEAT:
@@ -352,9 +371,9 @@ func _go(s: St) -> void:
 		St.CLIP:
 			hud.prompt("R：ワイヤーを留める")
 		St.AIM2:
-			hud.prompt("右クリック：構える　左クリック：撃つ　（Shift：息を止める）")
+			hud.prompt("右クリック：構える　左クリック：撃つ")
 		St.WINCH:
-			hud.prompt("R長押し：ウィンチを巻く　（暴れている間は離して耐えろ）")
+			hud.prompt("R長押し：ジープのウィンチを巻かせる　（暴れている間は離して耐えろ）")
 		_:
 			hud.prompt("")
 	_update_status()
@@ -386,6 +405,8 @@ func _process(delta: float) -> void:
 	st_t += delta
 	_poll_input()
 	_ambient(delta)
+	reload_pause = maxf(reload_pause - delta, 0.0)
+	_bat_director()
 	match st:
 		St.TITLE:
 			pass
@@ -435,12 +456,14 @@ func _process(delta: float) -> void:
 func _intro(_delta: float) -> void:
 	hud.fade = clampf(1.0 - st_t / 2.5, 0.0, 1.0)
 	if _at(1.2):
-		_say_once("i1", "マスター", "……ほう。陽の光を背負って来たか、人間。", 3.8)
+		_say_once("i1", "マスター", "……ほう。ここまで辿り着いたか、人間。", 3.8)
 	if _at(5.2):
-		_say_once("i2", "マスター", "一人か？ 仲間はどうした。……ああ、逃げたのか。", 3.8)
+		_say_once("i2", "マスター", "仲間はどうした？ ……ああ、皆ここへ来る途中で死んだのだったな。", 3.8)
 		_nobles_laugh()
 	if _at(9.2):
-		_say_once("i3", "マスター", "よかろう。その玩具で、私を射抜いてみせよ。", 3.8)
+		_say_once("i3", "マスター", "そんな手負いの体で、私を倒せると思うか？", 3.8)
+	if _at(10.6):
+		hud.say("", "（腕に力が入らない……傷が痛んで、ボウガンを支えきれない）", 3.0)
 	if _at(11.5):
 		_go(St.AIM1)
 		hud.prompt("右クリック：構える　左クリック：撃つ　（Shift：息を止める）")
@@ -481,6 +504,8 @@ func _aim_phase(delta: float, second: bool) -> void:
 				sfx.play3d("growl", w.global_position + Vector3(0, 1.5, 0), randf_range(0.8, 1.0), 2.0)
 				_growl_cd = 5.0
 				break
+	if second and _at(4.4):
+		hud.say("", "（……息が整ってきた。構えれば、今なら――）", 3.0)
 	if inp.fire:
 		_shoot(second)
 
@@ -521,8 +546,11 @@ func _shoot(second: bool) -> void:
 			dir = (miss_to - from).normalized()
 		_go(St.FLIGHT1)
 	else:
-		# 二発目は必ず当たる。いちばん近い部位に吸い寄せる
-		dir = (closest.p - from).normalized()
+		# 二発目は必ず心臓の辺りを射抜く
+		focus = 0.0
+		var heart: Vector3 = world.master.bone_global("chest") + Vector3(0.12, 0.15, 0.25) * world.master.model.scale.x
+		bolt_target = heart
+		dir = (heart - from).normalized()
 		_go(St.FLIGHT2)
 	bolt.visible = true
 	bolt.global_position = from
@@ -553,13 +581,14 @@ func _fly(delta: float) -> void:
 	var to := from + bolt_dir * step
 	_fly_dist += step
 	if st == St.FLIGHT2:
-		var body := _master_points()
-		for b in body:
-			var c: Vector3 = b[0]
-			var r: float = b[1]
-			if Geometry3D.segment_intersects_sphere(from, to, c, r).size() > 0:
-				_stick_master(Geometry3D.segment_intersects_sphere(from, to, c, r)[0])
-				return
+		# 心臓の位置へ確実に届かせる（体が動いても追いかける）
+		bolt_target = world.master.bone_global("chest") + Vector3(0.12, 0.15, 0.25) * world.master.model.scale.x
+		bolt_dir = (bolt_target - from).normalized()
+		_face_bolt()
+		to = from + bolt_dir * step
+		if from.distance_to(bolt_target) <= step + 0.05:
+			_stick_master(bolt_target)
+			return
 	# 二発目は必ず当たる：壁や段には刺さらない
 	var hit := {} if st == St.FLIGHT2 else _ray(from, to + bolt_dir * 0.6)
 	if not hit.is_empty():
@@ -600,14 +629,18 @@ func _retrieve(delta: float) -> void:
 	_handgun(delta)
 	if _at(3.0):
 		_say_once("r1", "マスター", "退屈だな。……遊んでやれ。", 3.0)
-		_spawn_bats(2)
+		bats_on = true
 	if _at(8.0):
-		_spawn_bats(1)
 		_say_once("r2", "マスター", "ほら、もっと速く巻け。", 3.0)
 	if _at(14.0):
 		_say_once("r3", "貴族", "くすくす……見て、あの必死な顔。", 3.0)
 		_nobles_laugh()
-	if inp.r:
+	var winding: bool = inp.r and reload_pause <= 0.0
+	cutin.showing = inp.r
+	cutin.winding = 1.0 if winding else 0.0
+	cutin.straining = false
+	cutin.text = "了解、巻くぞ！" if st_t < 6.0 else "急げよ……！"
+	if winding:
 		view.reel_speed = 14.0
 		_ratchet_t -= delta
 		if _ratchet_t <= 0.0:
@@ -625,9 +658,9 @@ func _retrieve(delta: float) -> void:
 		view.show_gun = false
 		view.reel_speed = 0.0
 		view.bolt_slide = 0.0
+		cutin.showing = false
 		sfx.play("clunk", 0.8)
 		hud.bar_value = -1.0
-		_spawn_bats(2)
 		_go(St.SPAN)
 		hud.say("", "（装填中は無防備だ）", 2.5)
 
@@ -671,7 +704,7 @@ func _drag_bolt_home(delta: float) -> void:
 
 func _span(delta: float) -> void:
 	view.pose = view.Pose.LOADING
-	if inp.r:
+	if inp.r and reload_pause <= 0.0:
 		span += delta / SPAN_TIME
 		view.strain = 1.0
 		_creak_t -= delta
@@ -689,8 +722,6 @@ func _span(delta: float) -> void:
 	if _at(7.0):
 		_say_once("s2", "マスター", "急げ急げ。お前の命は短いのだろう？", 3.0)
 		_nobles_laugh()
-	if _at(13.0):
-		_spawn_bats(1)
 	if span >= 1.0:
 		view.strain = 0.0
 		sfx.play("clunk", 1.2)
@@ -700,7 +731,9 @@ func _span(delta: float) -> void:
 
 func _seat(delta: float) -> void:
 	view.pose = view.Pose.LOADING
-	if seat > 0.0 or inp.r_pressed or inp.r:
+	if reload_pause > 0.0:
+		pass
+	elif seat > 0.0 or inp.r_pressed or inp.r:
 		if seat == 0.0:
 			sfx.play("scrape", 1.4, -6.0)
 		seat = minf(seat + delta / SEAT_TIME, 1.0)
@@ -715,7 +748,9 @@ func _seat(delta: float) -> void:
 
 func _clip(delta: float) -> void:
 	view.pose = view.Pose.LOADING
-	if clip > 0.0 or inp.r_pressed or inp.r:
+	if reload_pause > 0.0:
+		pass
+	elif clip > 0.0 or inp.r_pressed or inp.r:
 		clip = minf(clip + delta / CLIP_TIME, 1.0)
 	view.wire_clip = clip
 	hud.bar_value = clip
@@ -730,6 +765,7 @@ func _clip(delta: float) -> void:
 			if is_instance_valid(b):
 				b.scatter(cam.global_position)
 		bats.clear()
+		bats_on = false
 		hud.say("マスター", "下がれ。……さあ、もう一度だ。今度は当ててみせよ。", 4.0)
 		sfx.play3d("murmur", world.master.global_position + Vector3(0, 3, 0), 0.9, 4.0)
 		_go(St.AIM2)
@@ -759,7 +795,9 @@ func _stick_master(at: Vector3) -> void:
 func _hitreact(_delta: float) -> void:
 	view.pose = view.Pose.HIP
 	if _at(0.3):
-		hud.say("マスター", "…………ッ", 1.5)
+		hud.say("", "心臓の辺りを射抜いた！", 1.4)
+	if _at(1.0):
+		hud.say("マスター", "…………ッ", 1.2)
 	if _at(1.3):
 		world.master.set_loop("Sit_Chair_StandUp", false)
 		world.master.play("Sit_Chair_StandUp", 0.2)
@@ -847,6 +885,10 @@ func _winch(delta: float) -> void:
 				m.set_loop("Unarmed_Idle", true)
 				m.play("Unarmed_Idle", 0.3)
 	m.global_position = _master_path(pull)
+	cutin.showing = pulling or resist
+	cutin.winding = tension if pulling else 0.0
+	cutin.straining = resist
+	cutin.text = "持っていかれる……！" if resist else ("重てえ……！ 動け……！" if pulling else "")
 	stats.pulled = maxf(stats.pulled, pull)
 	view.strain = tension * (1.5 if resist else 0.6)
 	wire_vib = tension * (0.05 if resist else 0.015)
@@ -864,6 +906,7 @@ func _winch(delta: float) -> void:
 	if (st_t >= 16.0 and pull >= 2.0) or st_t >= 24.0:
 		hud.winch_on = false
 		view.reel_speed = 0.0
+		cutin.showing = false
 		_go(St.BETRAY)
 
 
@@ -893,6 +936,12 @@ func _betray(delta: float) -> void:
 		m.play("Throw", 0.1)
 		wire_vib = 0.0
 		wire_sag = 1.5
+		cutin.showing = true
+		cutin.winding = 1.0
+		cutin.straining = false
+		cutin.text = "なっ……軽くなった！？"
+	if _at(2.4):
+		cutin.showing = false
 	if st_t > 1.1 and st_t < 2.6:
 		bolt.global_position += bolt_dir * 9.0 * delta + Vector3(0, -4.0 * (st_t - 1.1), 0) * delta
 		bolt.rotate_x(delta * 14.0)
@@ -1049,6 +1098,26 @@ func _handgun(delta: float) -> void:
 		_update_status()
 
 
+## コウモリは2匹だけ。全滅させるとしばらく来ない
+func _bat_director() -> void:
+	if not bats_on or st not in [St.RETRIEVE, St.SPAN, St.SEAT, St.CLIP]:
+		return
+	var alive := 0
+	for b in bats:
+		if is_instance_valid(b) and b.state != b.S.DEAD:
+			alive += 1
+	if alive > 0:
+		return
+	if bats.size() > 0:
+		# いま全滅した
+		bats.clear()
+		bat_wipe = _clock
+		hud.say("", "（コウモリを追い払った。しばらくは来ない）", 2.2)
+		return
+	if _clock - bat_wipe >= BAT_RESPAWN:
+		_spawn_bats(BAT_COUNT)
+
+
 func _new_bat(pos: Vector3) -> Node3D:
 	var b: Node3D = BAT.new()
 	add_child(b)
@@ -1072,7 +1141,10 @@ func _on_bit(b: Node3D) -> void:
 	if st in [St.AIM2, St.FLIGHT2, St.HITREACT, St.WINCH, St.BETRAY, St.DEATH, St.PRIEST, St.END]:
 		return
 	stats.bites += 1
-	hp = maxf(hp - BITE_DAMAGE, 34.0)
+	hp = maxf(hp - BITE_DAMAGE, 18.0)
+	if st in [St.RETRIEVE, St.SPAN, St.SEAT, St.CLIP]:
+		reload_pause = BITE_PAUSE
+		hud.say("", "噛まれて手が止まった！", 1.4)
 	hud.hurt = 1.0
 	shake = maxf(shake, 0.35)
 	yaw += randf_range(-0.05, 0.05)
@@ -1155,15 +1227,33 @@ func _camera(delta: float) -> void:
 	cam.fov = lerpf(cam.fov, fov, clampf(delta * 10.0, 0, 1))
 	# 揺れ：ゆっくり大きく8の字。息を止めると小さく、止めすぎると震える
 	sway_t += delta
-	var amp := lerpf(SWAY_HIP, SWAY_ADS, ads_v)
+	var second := st in [St.AIM2, St.FLIGHT2]
+	var amp := lerpf(SWAY2_HIP, SWAY2_ADS, ads_v) if second else lerpf(SWAY_HIP, SWAY_ADS, ads_v)
 	if holding_breath:
-		amp *= 0.25
+		amp *= 0.25 if second else 0.6
 	elif breath_tired > 0.0:
-		amp *= 1.7
+		amp *= 1.5
+	# 二発目：構え続けると揺れが静まり、時間がゆっくりになる（演出）
+	if st == St.AIM2:
+		if aiming and ads_v > 0.9:
+			focus = minf(focus + delta / 1.2, 1.0)
+		else:
+			focus = maxf(focus - delta * 2.0, 0.0)
+		amp *= lerpf(1.0, 0.04, focus)
+		Engine.time_scale = lerpf(1.0, 0.4, focus)
+	# 一発目：傷で腕が震え、ときどきガクッと落ちる
+	jerk_t -= delta
+	if jerk_t <= 0.0:
+		jerk_t = randf_range(0.25, 0.7)
+		jerk_to = Vector2(randf_range(-1, 1), randf_range(-1, 1))
+	jerk = jerk.lerp(jerk_to, clampf(delta * 6.0, 0, 1))
 	if st in [St.AIM1, St.AIM2, St.INTRO]:
 		var target := Vector2(
-			sin(sway_t * 0.83) * 0.7 + sin(sway_t * 2.1 + 1.3) * 0.3,
-			sin(sway_t * 1.31 + 0.4) * 0.55 + sin(sway_t * 0.47) * 0.45) * amp
+			sin(sway_t * 1.7) * 0.45 + sin(sway_t * 3.3 + 1.3) * 0.25,
+			sin(sway_t * 2.1 + 0.4) * 0.45 + sin(sway_t * 0.9) * 0.25) * amp
+		if not second:
+			target += jerk * amp * 0.45
+			target += Vector2(randf_range(-1, 1), randf_range(-1, 1)) * amp * 0.06
 		if breath_tired > 0.0:
 			target += Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 0.004
 		sway = sway.lerp(target, clampf(delta * 4.0, 0, 1))
@@ -1219,12 +1309,22 @@ func _ambient(delta: float) -> void:
 
 func _update_wire() -> void:
 	wire_mesh.clear_surfaces()
-	var show: bool = bolt.visible and st not in [St.SPAN, St.SEAT, St.CLIP, St.AIM1, St.AIM2, St.INTRO, St.TITLE]
+	if st in [St.TITLE, St.DEATH, St.PRIEST, St.END]:
+		return
+	var a: Vector3 = view.muzzle_global()
+	# 後ろ側：ボウガンのガイドから床を這って入口へ、外のジープのウィンチまで
+	var guide: Vector3 = view.cb.global_transform * Vector3(0, -0.14, -0.28)
+	wire_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	wire_mesh.surface_add_vertex(guide)
+	wire_mesh.surface_add_vertex(Vector3(player.position.x, 0.03, player.position.z + 0.8))
+	wire_mesh.surface_add_vertex(Vector3(0, 0.03, world.HALL_FRONT + 0.5))
+	wire_mesh.surface_add_vertex(Vector3(0, 0.03, world.HALL_FRONT + 6.0))
+	wire_mesh.surface_end()
+	var show: bool = bolt.visible and st not in [St.SPAN, St.SEAT, St.CLIP, St.AIM1, St.AIM2, St.INTRO]
 	if st == St.BETRAY and st_t > 3.2:
 		show = false
 	if not show:
 		return
-	var a: Vector3 = view.muzzle_global()
 	var b: Vector3 = bolt.global_transform * Vector3(0, 0, 0.6)
 	var segs := 24
 	wire_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
