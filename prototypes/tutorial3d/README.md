@@ -45,4 +45,6 @@
 
 ## 素材
 
-3Dモデルは KayKit（Kay Lousberg, www.kaylousberg.com）の Dungeon Remastered と Character Pack: Adventurers。どちらも CC0。マスターは魔法使い、貴族は盗賊、狼男は蛮族の色を変え、耳と鼻先を足したもの。ボウガン・ハンドガン・コウモリはコードで組んだ仮の形。
+3Dモデルは KayKit（Kay Lousberg, www.kaylousberg.com）の Dungeon Remastered と Character Pack: Adventurers。どちらも CC0。貴族は盗賊、狼男は蛮族の色を変え、耳と鼻先を足したもの。
+
+マスターと玉座はデザイン資料をもとにBlenderで作った自作モデル（`assets/master/`）。元の .blend と作り直し用スクリプトはプロジェクトの共有フォルダ master-model/ にある。アニメ名はKayKitに合わせてあり、ほかに Roar（咆哮）・Attack_Claw（爪）・Jaw_Open（口だけ開く）も入っている。ボウガン・ハンドガン・コウモリはコードで組んだ仮の形。

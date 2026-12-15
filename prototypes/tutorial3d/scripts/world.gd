@@ -10,6 +10,7 @@ const HALL_FRONT := 10.0
 const DAIS_Z := -16.0      # 段の手前のふち
 const DAIS_H := 3.0
 const THRONE := Vector3(0, DAIS_H, -20.5)
+const MASTER_SCALE := 2.3   # 自作マスター（身長約2m）を約4.6mに
 const SUN_Z := 6.5         # ここから先が日なた
 
 var master: Node3D
@@ -129,8 +130,11 @@ func _dais() -> void:
 		_box(Vector3(8.0, DAIS_H / steps, 0.4), Vector3(0, h - DAIS_H / steps * 0.5, DAIS_Z + 0.2 + 0.4 * (steps - 1 - i)), _stone)
 		var carpet := _box(Vector3(3.0, 0.03, 0.4), Vector3(0, h + 0.015, DAIS_Z + 0.2 + 0.4 * (steps - 1 - i)), top)
 	# 玉座
-	_piece("chair", THRONE + Vector3(0, 0, -0.1), PI, Vector3(1.9, 2.4, 1.7))
-	_box(Vector3(2.4, 4.2, 0.25), THRONE + Vector3(0, 2.1, -0.9), top)
+	# 自作の玉座（マスターと同じ原点・同じ縮尺で作ってある）
+	var throne: Node3D = load("res://assets/master/Throne.glb").instantiate()
+	throne.scale = Vector3.ONE * MASTER_SCALE
+	throne.position = THRONE
+	add_child(throne)
 
 
 func _props() -> void:
@@ -207,9 +211,8 @@ func _actors() -> void:
 	# マスター：玉座に座ってこちらを見下ろす
 	master = ACTOR.new()
 	add_child(master)
-	master.setup("Mage", Color(0.6, 0.42, 0.5), ["Mage_Cape"], 2.0)
+	master.setup_file("res://assets/master/MasterVampire.glb", Color(1, 1, 1), MASTER_SCALE)
 	master.position = THRONE
-	_eyes(master, Color(1.0, 0.05, 0.05), 3.0)
 	# 手下の貴族（仮面の見物人）
 	var spots := [
 		[Vector3(-3.4, DAIS_H, -19.0), 0.4], [Vector3(3.4, DAIS_H, -19.0), -0.4],
@@ -326,7 +329,7 @@ func _colliders() -> void:
 	var run := 4.0
 	var slope := sqrt(run * run + DAIS_H * DAIS_H)
 	_col_box(Vector3(8, 0.4, slope), Vector3(0, DAIS_H * 0.5 - 0.2, DAIS_Z + run * 0.5), atan2(DAIS_H, run))
-	_col_box(Vector3(2.4, 4.2, 0.4), THRONE + Vector3(0, 2.1, -0.9))
+	_col_box(Vector3(1.4, 2.8, 0.3) * MASTER_SCALE, THRONE + Vector3(0, 1.4, -0.45) * MASTER_SCALE)
 	var pz := 2.0
 	while pz > DAIS_Z:
 		for side in [-1, 1]:
