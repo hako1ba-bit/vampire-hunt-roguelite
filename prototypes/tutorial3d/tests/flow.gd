@@ -53,6 +53,7 @@ func _process(delta: float) -> bool:
 			inp.r = true
 			if int(m.st_t * 10) % 7 == 0: inp.fire = true
 			if m.st_t > 5.0: _shot("05_retrieve")
+			if m.st_t > 3.2 and m.st_t < 3.4: _shot("05b_cutin_open")
 		S.SPAN:
 			inp.r = true
 			if m.span > 0.5: _shot("06_span")
@@ -64,7 +65,7 @@ func _process(delta: float) -> bool:
 			if m.st_t > 3.0: _shot("09_hit")
 		S.WINCH:
 			inp.r = not m.resist
-			if m.st_t > 10.0: _shot("10_winch")
+			if m.st_t > 10.0 and m.inp.r: _shot("10_winch")
 		S.BETRAY:
 			if m.st_t > 1.3: _shot("11_pullout")
 			if m.st_t > 5.0: _shot("12_face")
