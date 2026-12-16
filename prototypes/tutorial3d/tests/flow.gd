@@ -62,7 +62,13 @@ func _process(delta: float) -> bool:
 		S.FLIGHT2:
 			if m.st_t > 0.15: _shot("08_flight2")
 		S.HITREACT:
-			if m.st_t > 3.0: _shot("09_hit")
+			if m.st_t > 2.4:
+				m.debug_fov = 30.0
+				var to: Vector3 = m.world.master.global_position + Vector3(0, 0.6, 0) - m.cam.global_position
+				m.yaw = atan2(-to.x, -to.z)
+				m.pitch = asin(to.normalized().y)
+			if m.st_t > 3.4: _shot("09b_writhe")
+			if m.st_t > 3.8: m.debug_fov = 0.0
 		S.WINCH:
 			inp.r = not m.resist
 			if m.st_t > 10.0 and m.inp.r: _shot("10_winch")

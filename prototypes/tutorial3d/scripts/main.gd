@@ -12,7 +12,7 @@ const HEART := Vector3(0.09, 0.13, 0.15)   # 胸の骨から心臓（左胸の�
 const SFX := preload("res://scripts/sfx.gd")
 const CUTIN := preload("res://scripts/cutin.gd")
 
-enum St { TITLE, INTRO, AIM1, FLIGHT1, MISSED, RETRIEVE, SPAN, SEAT, CLIP, AIM2, FLIGHT2, HITREACT, WINCH, BETRAY, DEATH, PRIEST, END }
+enum St { TITLE, INTRO, AIM1, FLIGHT1, MISSED, RETRIEVE, SPAN, SEAT, CLIP, AIM2, FLIGHT2, HITREACT, WINCH, RISE, BETRAY, DEATH, PRIEST, END }
 
 # ---- 数値（仮） ----
 const EYE := 1.6
@@ -38,7 +38,8 @@ const GUN_MAG := 8
 
 var st := St.TITLE
 var st_t := 0.0
-var bot := false               # テストから操作するとき true
+var bot := false
+var debug_fov := 0.0          # テストの撮影用               # テストから操作するとき true
 var inp := {"ads": false, "fire": false, "r": false, "r_pressed": false, "breath": false, "drag": 0.0, "lmb": false, "move": Vector2.ZERO}
 
 var world: Node3D
@@ -106,6 +107,14 @@ var strain := 0.0
 var resist := false
 var resist_t := 0.0
 var _ratchet_t := 0.0
+var writhe := 0.0          # のたうち回る強さ
+var lying := 0.0           # 0=立っている 1=仰向けに倒れている
+var _writhe_t := 0.0
+var _tumble := 0.0
+var _master_glow: OmniLight3D
+var winch_base_z := 0.0
+const FALL_EDGE := Vector3(0, 3.0, -16.3)   # 玉座から転げ落ちて、段のふちへ
+const FALL_TO := Vector3(0, 0, -11.4)       # 階段を転がり落ちた先（床）
 var _creak_t := 0.0
 
 var bats: Array = []
@@ -435,6 +444,8 @@ func _process(delta: float) -> void:
 			_hitreact(delta)
 		St.WINCH:
 			_winch(delta)
+		St.RISE:
+			_rise(delta)
 		St.BETRAY:
 			_betray(delta)
 		St.DEATH:
@@ -447,6 +458,7 @@ func _process(delta: float) -> void:
 	_camera(delta)
 	_update_wire()
 	_heartbeat(delta)
+	_writhe(delta)
 	hud.hp = hp
 	hud.hurt = move_toward(hud.hurt, 0.0, delta * 1.5)
 	_consume()
@@ -795,35 +807,83 @@ func _stick_master(at: Vector3) -> void:
 
 func _hitreact(_delta: float) -> void:
 	view.pose = view.Pose.HIP
+	var m: Node3D = world.master
 	if _at(0.3):
 		hud.say("", "心臓の辺りを射抜いた！", 1.4)
-	if _at(1.0):
-		hud.say("マスター", "…………ッ", 1.2)
-	if _at(1.3):
-		world.master.set_loop("Sit_Chair_StandUp", false)
-		world.master.play("Sit_Chair_StandUp", 0.2)
+	if _at(0.7):
+		# 玉座から転げ落ちる
+		m.set_loop("Hit_A", false)
+		m.play("Hit_A", 0.1, 1.2)
+		sfx.play3d("roar", m.global_position + Vector3(0, 3, 0), 0.7, 6.0)
 		for w in world.wolves:
 			sfx.play3d("growl", w.global_position + Vector3(0, 1.5, 0), randf_range(0.7, 0.9), 0.0)
-	if _at(2.4):
-		_say_once("h1", "マスター", "……ほう。当てたか。", 2.6)
-	if _at(3.6):
-		world.master.set_loop("Unarmed_Idle", true)
-		world.master.play("Unarmed_Idle", 0.3)
+	if st_t > 0.7 and st_t < 1.2:
+		var k := (st_t - 0.7) / 0.5
+		m.global_position = world.THRONE.lerp(FALL_EDGE, k) + Vector3(0, sin(k * PI) * 0.8, 0)
+		lying = k
+	if _at(1.2):
+		sfx.play3d("thud", FALL_EDGE, 0.7, 6.0)
+		writhe = 1.0
+		lying = 1.0
+		m.set_loop("Roar", true)
+		m.play("Roar", 0.2, 1.3)
+	if st_t > 1.2 and st_t < 1.9:
+		# 階段を転がり落ちる
+		var k := (st_t - 1.2) / 0.7
+		var p := FALL_EDGE.lerp(FALL_TO, k)
+		p.y = _ground_y(p.z) + absf(sin(k * PI * 3.0)) * 0.35
+		m.global_position = p
+		_tumble = k * TAU
+	if _at(1.9):
+		_tumble = 0.0
+		# 床に落ちたマスターを照らす（暗くて見えないので）
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.45, 0.35)
+		l.light_energy = 1.6
+		l.omni_range = 7.0
+		l.position = Vector3(0, 2.5, 1.5)
+		m.add_child(l)
+		_master_glow = l
+		m.global_position = FALL_TO
+		sfx.play3d("thud", m.global_position, 0.6, 8.0)
+		shake = 0.45
+	if _at(2.1):
+		hud.say("マスター", "ぐ……ッ！？ がぁぁッ！", 1.6)
+	if _at(3.0):
+		_say_once("h1", "マスター", "……小賢しい……ッ！", 2.0)
+	if st_t > 1.9:
+		writhe = move_toward(writhe, 0.45, _dt * 0.4)
+	if _at(4.2):
 		world.throne_light.light_energy = 1.6
 		hud.winch_on = true
 		resist_t = 2.6
+		winch_base_z = player.position.z
 		_go(St.WINCH)
+
+
+## 床でのたうち回る（体ごと左右に転がり、跳ねる）
+func _writhe(delta: float) -> void:
+	var md: Node3D = world.master.model
+	var sc: float = md.scale.x
+	_writhe_t += delta * (6.0 + writhe * 10.0)
+	# うつ伏せに倒れた姿勢（頭を入口側＝こちらへ向けて引きずられる）
+	var base := Vector3(PI * 0.5 * lying - _tumble, 0, 0)
+	var lift := Vector3(0, 0.3 * sc * lying, 0)
+	if writhe <= 0.0:
+		md.rotation = md.rotation.lerp(base, clampf(delta * 6.0, 0, 1))
+		md.position = md.position.lerp(lift, clampf(delta * 6.0, 0, 1))
+		return
+	md.rotation = base + Vector3(
+		sin(_writhe_t * 0.7) * 0.25 * writhe,
+		sin(_writhe_t) * 0.7 * writhe + sin(_writhe_t * 2.3) * 0.2 * writhe,
+		sin(_writhe_t * 0.45) * 0.5 * writhe)
+	md.position = lift + Vector3(sin(_writhe_t * 0.8) * 0.3 * writhe, absf(sin(_writhe_t * 1.7)) * 0.2 * writhe, 0)
 
 
 func _master_path(m: float) -> Vector3:
 	# 玉座 → 段のふち → 階段を下りる
-	var start: Vector3 = world.THRONE + Vector3(0, 0, 0.6)
-	var edge := Vector3(0, world.DAIS_H, world.DAIS_Z - 0.3)
-	var leg1 := start.distance_to(edge)
-	if m <= leg1:
-		return start.lerp(edge, m / leg1)
-	var z := edge.z + (m - leg1)
-	return Vector3(0, _ground_y(z), z)
+	# 階段の下の床から、入口（日なた）へまっすぐ
+	return FALL_TO + Vector3(0, 0, m)
 
 
 func _winch(delta: float) -> void:
@@ -835,9 +895,7 @@ func _winch(delta: float) -> void:
 		resist = not resist
 		resist_t = 1.5 if resist else randf_range(2.2, 3.2)
 		if resist:
-			sfx.play3d("roar", m.global_position + Vector3(0, 3, 0), randf_range(0.75, 0.9), 4.0)
-			m.set_loop("Blocking", true)
-			m.play("Blocking", 0.15)
+			sfx.play3d("roar", m.global_position + Vector3(0, 2, 0), randf_range(0.75, 0.9), 4.0)
 			shake = 0.25
 	var pulling: bool = inp.r
 	if pulling:
@@ -878,14 +936,11 @@ func _winch(delta: float) -> void:
 			if _creak_t <= 0.0:
 				_creak_t = 0.45
 				sfx.play("creak", 0.55, -6.0)
-		if m.anim.current_animation != ("Walking_B" if moving else "Unarmed_Idle"):
-			if moving:
-				m.set_loop("Walking_B", true)
-				m.play("Walking_B", 0.25, 0.45)
-			else:
-				m.set_loop("Unarmed_Idle", true)
-				m.play("Unarmed_Idle", 0.3)
 	m.global_position = _master_path(pull)
+	# 暴れている間は激しくのたうち、引かれている間は小さく
+	writhe = move_toward(writhe, 1.0 if resist else (0.5 if moving else 0.3), delta * 3.0)
+	# 引きずり出すほど、こちらは入口へ後ずさる（画面が後ろへ下がる）
+	player.position.z = lerpf(player.position.z, minf(winch_base_z + pull * 0.9, 6.0), clampf(delta * 2.0, 0, 1))
 	cutin.showing = pulling or resist
 	cutin.winding = tension if pulling else 0.0
 	cutin.straining = resist
@@ -900,14 +955,33 @@ func _winch(delta: float) -> void:
 	hud.resist = resist
 	hud.sun_dist = maxf(world.SUN_Z - m.global_position.z, 0.0)
 	if _at(3.0):
-		_say_once("w1", "マスター", "それで引いているつもりか？", 3.0)
+		_say_once("w1", "マスター", "ぐぅ……ッ、こんな、玩具で……！", 3.0)
 		_nobles_laugh()
 	if _at(9.0):
-		_say_once("w2", "マスター", "……ふむ。少しは楽しませてくれる。", 3.0)
+		_say_once("w2", "マスター", "……調子に……乗るな……ッ！", 3.0)
 	if (st_t >= 16.0 and pull >= 2.0) or st_t >= 24.0:
 		hud.winch_on = false
 		view.reel_speed = 0.0
 		cutin.showing = false
+		_go(St.RISE)
+
+
+## のたうっていたマスターが、何事もなかったように立ち上がる
+func _rise(_delta: float) -> void:
+	var m: Node3D = world.master
+	view.pose = view.Pose.HIP
+	if _at(0.05):
+		writhe = 0.0
+		m.set_loop("Unarmed_Idle", true)
+		m.play("Unarmed_Idle", 0.4)
+		sfx.play3d("laugh_low", m.global_position + Vector3(0, 2, 0), 0.8, 4.0)
+		hud.say("マスター", "……ふ、ふふ。少しは本気で痛がってやったぞ。", 2.6)
+		wire_vib = 0.03
+	lying = maxf(lying - _dt / 1.4, 0.0)
+	if _master_glow and lying <= 0.0:
+		_master_glow.queue_free()
+		_master_glow = null
+	if _at(2.4):
 		_go(St.BETRAY)
 
 
@@ -1225,6 +1299,8 @@ func _camera(delta: float) -> void:
 	var fov := lerpf(FOV_HIP, FOV_ADS, ads_v)
 	if st == St.FLIGHT2:
 		fov = lerpf(cam.fov, 38.0, clampf(delta * 2.0, 0, 1))
+	if debug_fov > 0.0:
+		fov = debug_fov
 	cam.fov = lerpf(cam.fov, fov, clampf(delta * 10.0, 0, 1))
 	# 揺れ：ゆっくり大きく8の字。息を止めると小さく、止めすぎると震える
 	sway_t += delta
