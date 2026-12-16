@@ -61,6 +61,23 @@ jobs:
           ./Godot_v${GODOT_VERSION}-stable_linux.x86_64 --headless --path prototypes/tutorial3d --export-release "Web" "$GITHUB_WORKSPACE/build/web/tutorial/index.html"
           cp build/web/tutorial/index.pck build/web/tutorial/index-$SHA.pck
           sed -i "s/index\.pck/index-$SHA.pck/g" build/web/tutorial/index.html
+          # ブラウザに古い index.html が残っていても最新版が開くよう、
+          # 本体は版つきの名前（index-<版>.html）にし、index.html は最新の版を毎回問い合わせて飛ぶだけにする
+          mv build/web/tutorial/index.html build/web/tutorial/index-$SHA.html
+          echo -n "$SHA" > build/web/tutorial/version.txt
+          cat > build/web/tutorial/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Cache-Control" content="no-cache">
+          <title>チュートリアル戦（3D試作）</title></head>
+          <body style="background:#000;color:#aaa;font-family:sans-serif">読み込み中…
+          <script>
+          fetch("version.txt?t=" + Date.now(), {cache: "no-store"})
+            .then(r => r.text())
+            .then(v => location.replace("index-" + v.trim() + ".html"))
+            .catch(() => location.replace("index-latest.html"));
+          </script></body></html>
+          HTML
+          cp build/web/tutorial/index-$SHA.html build/web/tutorial/index-latest.html
           ls -la build/web/tutorial
       - uses: actions/upload-pages-artifact@v3
         with:
