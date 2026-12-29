@@ -35,6 +35,12 @@ const SEAT_TIME := 1.3
 const CLIP_TIME := 0.9
 const BITE_DAMAGE := 6.0
 const GUN_MAG := 8
+const INPUT_BUFFER := 0.35   # 少し早く押したボタンを覚えておく秒数
+const BITE_GAP := 1.5        # 噛まれてから次に噛まれるまでの最短秒数
+const RESIST_WARN := 0.55    # マスターが暴れる前ぶれの秒数
+const RESIST_GRACE := 0.25   # 暴れ始めてから、離すのが遅れても許される秒数
+
+static var replay := false   # 一度最後まで見た（やり直しは前置きなしで一発目から）
 
 var st := St.TITLE
 var st_t := 0.0
@@ -99,6 +105,9 @@ var seat := 0.0
 var clip := 0.0
 var gun_ammo := GUN_MAG
 var gun_reload := 0.0
+var r_buf := 0.0
+var fire_buf := 0.0
+var _last_bite := -999.0
 
 # ウィンチ
 var pull := 0.0           # 引きずった距離
@@ -106,6 +115,10 @@ var tension := 0.0
 var strain := 0.0
 var resist := false
 var resist_t := 0.0
+var resist_warn := false
+var resist_el := 0.0       # 暴れ始めてからの秒数
+var thrash_n := 0          # 何度目の暴れか（1=練習 2=本番 3=フェイント）
+var feint := false
 var _ratchet_t := 0.0
 var writhe := 0.0          # のたうち回る強さ
 var lying := 0.0           # 0=立っている 1=仰向けに倒れている
@@ -184,7 +197,12 @@ func _ready() -> void:
 	chest_att = BoneAttachment3D.new()
 	chest_att.bone_name = "chest"
 	world.master.skel.add_child(chest_att)
+	hud.hp = hp
+	hud.hp_ghost = hp
+	Engine.time_scale = 1.0
 	_update_status()
+	if replay:
+		_quick_start()
 
 
 # ------------------------------------------------------------ 画面の部品
@@ -275,7 +293,10 @@ func _input(e: InputEvent) -> void:
 			start()
 			return
 		if st == St.END:
-			get_tree().reload_current_scene()
+			_retry()
+			return
+		if st in [St.DEATH, St.PRIEST] and replay:
+			_finish()
 			return
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -297,7 +318,7 @@ func _input(e: InputEvent) -> void:
 			pause_box.visible = true
 			get_tree().paused = true
 		if e.keycode == KEY_ENTER and st == St.END:
-			get_tree().reload_current_scene()
+			_retry()
 
 
 func _poll_input() -> void:
@@ -333,6 +354,39 @@ func start() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	sfx.wind.play()
 	_go(St.INTRO)
+
+
+## やり直し：前置きを飛ばして、すぐ一発目を構えるところから
+func _quick_start() -> void:
+	title.visible = false
+	if not bot:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	sfx.wind.play()
+	_go(St.AIM1)
+	hud.prompt("右クリック：構える　左クリック：撃つ　（Shift：息を止める）")
+	hud.say("マスター", "……また来たか。何度でも同じことだ。", 3.0)
+
+
+func _retry() -> void:
+	replay = true
+	get_tree().reload_current_scene()
+
+
+func _finish() -> void:
+	replay = true
+	hud.fade = 1.0
+	hud.hurt = 0.0
+	hud.say("", "", 0.0)
+	_go(St.END)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	hud.center("チュートリアル終了\n\n撃った矢 %d本　回収と装填 %.1f秒　噛まれた %d回\nコウモリ撃墜 %d匹　引きずった距離 %.1fm" % [stats.shots, stats.reload, stats.bites, stats.bats, stats.pulled], -1)
+	hud.prompt("クリック または Enter で、すぐもう一度")
+
+
+## 当たった瞬間だけ時間をほぼ止める（実時間ミリ秒）
+func _hitstop(ms: int) -> void:
+	Engine.time_scale = 0.04
+	_hitstop_until = Time.get_ticks_msec() + ms
 
 
 ## 画面左に出す操作説明。出てきた操作を足していき、今使うものを明るくする
@@ -415,6 +469,11 @@ func _process(delta: float) -> void:
 	st_t += delta
 	_poll_input()
 	_ambient(delta)
+	# 早めに押したRを覚えておく。噛まれて手が止まっている間は消えない
+	if inp.r_pressed:
+		r_buf = INPUT_BUFFER
+	elif reload_pause <= 0.0:
+		r_buf = maxf(r_buf - delta, 0.0)
 	reload_pause = maxf(reload_pause - delta, 0.0)
 	_bat_director()
 	match st:
@@ -424,6 +483,7 @@ func _process(delta: float) -> void:
 			_intro(delta)
 			_aim_phase(delta, false)
 		St.AIM1:
+			hud.fade = move_toward(hud.fade, 0.0, delta * 2.5)
 			_aim_idle_taunts()
 			_aim_phase(delta, false)
 		St.FLIGHT1, St.FLIGHT2:
@@ -459,6 +519,7 @@ func _process(delta: float) -> void:
 	_update_wire()
 	_heartbeat(delta)
 	_writhe(delta)
+	_update_threats()
 	hud.hp = hp
 	hud.hurt = move_toward(hud.hurt, 0.0, delta * 1.5)
 	_consume()
@@ -529,8 +590,7 @@ func _shoot(second: bool) -> void:
 	seat = 0.0
 	clip = 0.0
 	view.fire_bolt()
-	sfx.play("twang", 1.0, 2.0)
-	sfx.play("thud", 0.7, -2.0)
+	sfx.layer([["click", 0.0, 0.6, 0.0], ["twang", 0.0, 1.0, 2.0], ["thud", 0.02, 0.7, -2.0], ["echo", 0.08, 1.0, -8.0]])
 	shake = 0.6
 	recoil = 0.16
 	cam.fov += 9.0
@@ -619,7 +679,9 @@ func _land_miss(at: Vector3) -> void:
 	bolt_stuck = true
 	wire_sag = 0.8
 	sfx.play3d("clang", at, randf_range(0.9, 1.05), 6.0)
-	sfx.play("clang", 0.8, -10.0)
+	sfx.layer([["clang", 0.0, 0.8, -10.0], ["thud", 0.03, 0.8, -4.0], ["echo", 0.1, 1.2, -6.0]])
+	shake = maxf(shake, 0.3)
+	_hitstop(60)
 	_go(St.MISSED)
 
 
@@ -746,8 +808,9 @@ func _seat(delta: float) -> void:
 	view.pose = view.Pose.LOADING
 	if reload_pause > 0.0:
 		pass
-	elif seat > 0.0 or inp.r_pressed or inp.r:
+	elif seat > 0.0 or r_buf > 0.0 or inp.r:
 		if seat == 0.0:
+			r_buf = 0.0
 			sfx.play("scrape", 1.4, -6.0)
 		seat = minf(seat + delta / SEAT_TIME, 1.0)
 	view.bolt_slide = seat
@@ -763,7 +826,9 @@ func _clip(delta: float) -> void:
 	view.pose = view.Pose.LOADING
 	if reload_pause > 0.0:
 		pass
-	elif clip > 0.0 or inp.r_pressed or inp.r:
+	elif clip > 0.0 or r_buf > 0.0 or inp.r:
+		if clip == 0.0:
+			r_buf = 0.0
 		clip = minf(clip + delta / CLIP_TIME, 1.0)
 	view.wire_clip = clip
 	hud.bar_value = clip
@@ -793,11 +858,11 @@ func _stick_master(at: Vector3) -> void:
 	bolt.get_parent().remove_child(bolt)
 	chest_att.add_child(bolt)
 	bolt.global_transform = gt
-	sfx.play("hit", 0.9, 4.0)
-	sfx.play("roar", 0.8, -4.0)
-	# 当たった瞬間だけ時間をほぼ止める（手応え）
-	Engine.time_scale = 0.04
-	_hitstop_until = Time.get_ticks_msec() + 160
+	# 刺さる音・骨に響く低音・広間の残響・悲鳴を少しずつずらして重ねる
+	sfx.layer([["snap", 0.0, 0.6, -4.0], ["hit", 0.0, 0.9, 4.0], ["thud", 0.05, 0.6, 4.0], ["echo", 0.12, 0.8, 0.0], ["roar", 0.17, 0.8, -4.0]])
+	hud.hitmark = 1.0
+	hud.hitmark_big = true
+	_hitstop(160)
 	hud.hurt = 0.35
 	shake = 0.4
 	world.master.play("Hit_A", 0.05)
@@ -890,11 +955,36 @@ func _winch(delta: float) -> void:
 	view.pose = view.Pose.HIP
 	var m: Node3D = world.master
 	# 暴れる・落ち着くの繰り返し
+	# 暴れる前には必ず前ぶれがある。1回目は練習（矢が抜けにくい）、2回目は本番、
+	# 3回目は止まったふりをしてすぐもう一度暴れる
 	resist_t -= delta
+	resist_el += delta
 	if resist_t <= 0.0:
-		resist = not resist
-		resist_t = 1.5 if resist else randf_range(2.2, 3.2)
 		if resist:
+			resist = false
+			if feint:
+				# 止まったふり
+				resist_t = 0.25
+			else:
+				resist_t = randf_range(2.2, 3.2) - RESIST_WARN
+				if thrash_n == 3:
+					hud.say("", "（止まったふりをした……！ 前ぶれを見て巻け）", 2.2)
+		elif not resist_warn:
+			resist_warn = true
+			resist_t = 0.35 if feint else RESIST_WARN
+			sfx.play3d("growl", m.global_position + Vector3(0, 2, 0), 1.3, 6.0)
+			sfx.play("strain", 1.4, 0.0)
+		else:
+			resist_warn = false
+			resist = true
+			resist_el = 0.0
+			if feint:
+				feint = false
+				resist_t = 1.2
+			else:
+				thrash_n += 1
+				feint = thrash_n == 3
+				resist_t = 0.7 if feint else 1.5
 			sfx.play3d("roar", m.global_position + Vector3(0, 2, 0), randf_range(0.75, 0.9), 4.0)
 			shake = 0.25
 	var pulling: bool = inp.r
@@ -910,8 +1000,10 @@ func _winch(delta: float) -> void:
 		view.reel_speed = 0.0
 	var moving := false
 	if resist:
-		if pulling:
-			strain = minf(strain + delta * 0.75, 1.0)
+		if pulling and resist_el < RESIST_GRACE:
+			pass   # 離すのがわずかに遅れても許す
+		elif pulling:
+			strain = minf(strain + delta * (0.35 if thrash_n <= 1 else 0.75), 1.0)
 			pull = maxf(pull - delta * 0.35, 0.0)
 			_creak_t -= delta
 			if _creak_t <= 0.0:
@@ -938,21 +1030,22 @@ func _winch(delta: float) -> void:
 				sfx.play("creak", 0.55, -6.0)
 	m.global_position = _master_path(pull)
 	# 暴れている間は激しくのたうち、引かれている間は小さく
-	writhe = move_toward(writhe, 1.0 if resist else (0.5 if moving else 0.3), delta * 3.0)
+	writhe = move_toward(writhe, 1.0 if resist else 0.05 if resist_warn else (0.5 if moving else 0.3), delta * (6.0 if resist_warn else 3.0))
 	# 引きずり出すほど、こちらは入口へ後ずさる（画面が後ろへ下がる）
 	player.position.z = lerpf(player.position.z, minf(winch_base_z + pull * 0.9, 6.0), clampf(delta * 2.0, 0, 1))
 	cutin.showing = pulling or resist
 	cutin.winding = tension if pulling else 0.0
-	cutin.straining = resist
+	cutin.straining = resist or resist_warn
 	cutin.text = "持っていかれる……！" if resist else ("モーターが唸ってる……！ 動け……！" if pulling else "")
 	stats.pulled = maxf(stats.pulled, pull)
 	view.strain = tension * (1.5 if resist else 0.6)
-	wire_vib = tension * (0.05 if resist else 0.015)
+	wire_vib = 0.09 if resist_warn else tension * (0.05 if resist else 0.015)
 	if pulling:
 		shake = maxf(shake, 0.06 * tension)
 	hud.tension = tension
 	hud.strain = strain
 	hud.resist = resist
+	hud.resist_warn = resist_warn
 	hud.sun_dist = maxf(world.SUN_Z - m.global_position.z, 0.0)
 	if _at(3.0):
 		_say_once("w1", "マスター", "ぐぅ……ッ、こんな、玩具で……！", 3.0)
@@ -1119,15 +1212,13 @@ func _priest(_delta: float) -> void:
 			hud.say("神父", l[1], 3.4 if l[0] < 11.0 else 4.2)
 			sfx.play("drip", 0.6, -4.0)
 	if _at(17.0):
-		_go(St.END)
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		hud.center("チュートリアル終了\n\n撃った矢 %d本　回収と装填 %.1f秒　噛まれた %d回\nコウモリ撃墜 %d匹　引きずった距離 %.1fm" % [stats.shots, stats.reload, stats.bites, stats.bats, stats.pulled], -1)
-		hud.prompt("クリック または Enter でもう一度")
+		_finish()
 
 
 # ------------------------------------------------------------ ハンドガンとコウモリ
 
 func _handgun(delta: float) -> void:
+	fire_buf = INPUT_BUFFER if inp.fire else maxf(fire_buf - delta, 0.0)
 	if gun_reload > 0.0:
 		gun_reload -= delta
 		if gun_reload <= 0.0:
@@ -1135,7 +1226,8 @@ func _handgun(delta: float) -> void:
 			sfx.play("click", 0.7)
 			_update_status()
 		return
-	if inp.fire:
+	if fire_buf > 0.0:
+		fire_buf = 0.0
 		if gun_ammo <= 0:
 			sfx.play("click", 1.3)
 			return
@@ -1163,6 +1255,10 @@ func _handgun(delta: float) -> void:
 			best.shoot()
 			stats.bats += 1
 			sfx.play3d("squeak", best.global_position, 0.8, 4.0)
+			sfx.layer([["snap", 0.0, 1.3, -6.0], ["hit", 0.02, 1.3, -2.0], ["flap", 0.09, 0.8, 0.0]])
+			hud.hitmark = 1.0
+			hud.hitmark_big = false
+			_hitstop(50)
 		else:
 			var pts := _master_points()
 			if _ray_closest(from, dir, pts).d < 0.6 and not _gun_master_said:
@@ -1199,7 +1295,33 @@ func _new_bat(pos: Vector3) -> Node3D:
 	b.global_position = pos
 	b.target_fn = func(): return cam.global_position
 	b.bit.connect(_on_bit)
+	b.warned.connect(func(x): sfx.play3d("squeak", x.global_position, 1.5, 8.0))
+	b.can_attack = _bat_may_attack
 	return b
+
+
+## 噛みに来るのは一度に1匹だけ。噛まれた直後もすぐには来ない
+func _bat_may_attack() -> bool:
+	if _clock - _last_bite < BITE_GAP:
+		return false
+	for b in bats:
+		if is_instance_valid(b) and b.state in [b.S.WARN, b.S.BITE]:
+			return false
+	return true
+
+
+## 画面の外から噛みに来るコウモリの向きを矢印で出す
+func _update_threats() -> void:
+	hud.threats.clear()
+	if st not in [St.RETRIEVE, St.SPAN, St.SEAT, St.CLIP]:
+		return
+	for b in bats:
+		if not is_instance_valid(b) or b.state not in [b.S.WARN, b.S.BITE]:
+			continue
+		if cam.is_position_in_frustum(b.global_position):
+			continue
+		var l: Vector3 = cam.to_local(b.global_position)
+		hud.threats.append(atan2(l.x, -l.z))
 
 
 func _spawn_bats(n: int) -> void:
@@ -1216,6 +1338,7 @@ func _on_bit(b: Node3D) -> void:
 	if st in [St.AIM2, St.FLIGHT2, St.HITREACT, St.WINCH, St.BETRAY, St.DEATH, St.PRIEST, St.END]:
 		return
 	stats.bites += 1
+	_last_bite = _clock
 	hp = maxf(hp - BITE_DAMAGE, 18.0)
 	if st in [St.RETRIEVE, St.SPAN, St.SEAT, St.CLIP]:
 		reload_pause = BITE_PAUSE

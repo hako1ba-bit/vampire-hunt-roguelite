@@ -48,6 +48,7 @@ func _ready() -> void:
 	_streams["snap"] = _gen(0.4, _snap)
 	_streams["thud"] = _gen(0.3, _thud)
 	_streams["tick"] = _gen(0.06, _tick)
+	_streams["echo"] = _gen(1.3, _echo)
 	var w := _gen(4.0, _wind)
 	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	w.loop_end = int(4.0 * RATE)
@@ -66,6 +67,16 @@ func play(name: String, pitch := 1.0, vol_db := 0.0) -> void:
 	p.pitch_scale = clampf(pitch, 0.3, 3.0)
 	p.volume_db = vol_db
 	p.play()
+
+
+## 短い音を重ねて1つの手応えにする。[名前, 遅れ秒, 高さ, 音量dB] の並び
+func layer(parts: Array) -> void:
+	for a in parts:
+		if a[1] <= 0.0:
+			play(a[0], a[2], a[3])
+		else:
+			# 時間が止まっている間も遅れは実時間で数える
+			get_tree().create_timer(a[1], false, false, true).timeout.connect(play.bind(a[0], a[2], a[3]))
 
 
 func play3d(name: String, pos: Vector3, pitch := 1.0, vol_db := 0.0) -> void:
@@ -286,6 +297,12 @@ func _snap(t: float, s: Dictionary) -> float:
 func _thud(t: float, s: Dictionary) -> float:
 	s.lp += (_noise() - s.lp) * 0.1
 	return (sin(TAU * 45.0 * t) + s.lp) * exp(-t * 14.0) * 0.9
+
+
+# 石の広間に残る低い響き
+func _echo(t: float, s: Dictionary) -> float:
+	s.lp += (_noise() - s.lp) * 0.04
+	return (s.lp * 2.4 + sin(TAU * 48.0 * t) * 0.25) * minf(t / 0.05, 1.0) * exp(-t * 3.5)
 
 
 func _tick(t: float, _s: Dictionary) -> float:

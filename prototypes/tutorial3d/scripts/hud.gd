@@ -8,6 +8,13 @@ var hurt := 0.0            # 赤いふち
 var dread := 0.0           # 心拍の暗いふち
 var fade := 1.0            # 1=真っ黒
 var hp := 100.0
+var hp_ghost := 100.0      # 減った分をあとから追いかける白い帯
+var _ghost_wait := 0.0
+var _hp_prev := 100.0
+var hitmark := 0.0         # 当たった印（1から消えていく）
+var hitmark_big := false
+var threats: Array = []    # 画面の外から来る攻撃の向き（ラジアン。0=正面、右が正）
+var resist_warn := false   # マスターが暴れる直前
 var bar_value := -1.0      # 中央下の進み具合（-1で非表示）
 var bar_label := ""
 var bar_warn := 0.0
@@ -140,6 +147,15 @@ func _process(delta: float) -> void:
 		_center_t -= delta
 		_center.modulate.a = clampf(_center_t / 0.8, 0.0, 1.0)
 	_prompt.modulate.a = 0.75 + 0.25 * sin(_t * 4.0)
+	hitmark = maxf(hitmark - delta * (1.6 if hitmark_big else 4.0), 0.0)
+	if hp < _hp_prev:
+		_ghost_wait = 0.6
+	_hp_prev = hp
+	_ghost_wait -= delta
+	if hp_ghost < hp:
+		hp_ghost = hp
+	elif _ghost_wait <= 0.0:
+		hp_ghost = move_toward(hp_ghost, hp, delta * 22.0)
 	_vig_mat.set_shader_parameter("hurt", hurt)
 	_vig_mat.set_shader_parameter("dread", dread)
 	queue_redraw()
@@ -154,6 +170,21 @@ func _draw() -> void:
 		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
 			draw_line(c + d * gap, c + d * (gap + len), col, 2.0)
 		draw_circle(c, 1.6, col)
+	if hitmark > 0.0:
+		var r0 := 12.0 if not hitmark_big else 20.0
+		var r1 := r0 + (10.0 if not hitmark_big else 22.0)
+		var spread := (1.0 - hitmark) * 8.0
+		var hc := Color(1.0, 0.95, 0.85, hitmark) if not hitmark_big else Color(1.0, 0.3, 0.2, hitmark)
+		for d in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
+			var n: Vector2 = d.normalized()
+			draw_line(c + n * (r0 + spread), c + n * (r1 + spread), hc, 3.0 if not hitmark_big else 5.0)
+	# 画面の外から来る攻撃の向き
+	for a in threats:
+		var dir := Vector2(sin(a), -cos(a))
+		var side := Vector2(-dir.y, dir.x)
+		var at := c + dir * 170.0
+		draw_colored_polygon(PackedVector2Array([at + dir * 26.0, at + side * 20.0, at - side * 20.0]),
+			Color(1.0, 0.25, 0.2, 0.65 + 0.35 * sin(_t * 24.0)))
 	# 操作説明（左端）
 	if controls_on and shown.size() > 0:
 		var f0 := get_theme_default_font()
@@ -174,6 +205,7 @@ func _draw() -> void:
 	var x0 := 40.0
 	var y0 := size.y - 60.0
 	draw_rect(Rect2(x0, y0, 220, 10), Color(0, 0, 0, 0.6))
+	draw_rect(Rect2(x0, y0, 220 * hp_ghost / 100.0, 10), Color(0.95, 0.85, 0.75, 0.9))
 	draw_rect(Rect2(x0, y0, 220 * hp / 100.0, 10), Color(0.75, 0.12, 0.12))
 	var f := get_theme_default_font()
 	draw_string(f, Vector2(x0, y0 - 8), "体力", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.8, 0.8, 0.8))
@@ -207,6 +239,8 @@ func _draw() -> void:
 		if resist:
 			var a := 0.6 + 0.4 * sin(_t * 18.0)
 			draw_string(f, Vector2(gx, gy + 124), "暴れている！ 緩めろ", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 0.3, 0.25, a))
+		elif resist_warn:
+			draw_string(f, Vector2(gx, gy + 124), "身をよじった……来る！", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.8, 0.3))
 	# 暗転
 	if fade > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, clampf(fade, 0, 1)))

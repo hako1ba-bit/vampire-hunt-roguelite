@@ -2,13 +2,18 @@ extends Node3D
 ## マスターの手下のコウモリ。顔のまわりを飛び回り、ときどき噛みついて離れる。
 
 signal bit(bat)
+signal warned(bat)
 
-enum S { APPROACH, BITE, FLEE, DEAD, SCATTER }
+enum S { APPROACH, WARN, BITE, FLEE, DEAD, SCATTER }
 
 var state := S.APPROACH
 var vel := Vector3.ZERO
 var target_fn: Callable      # プレイヤーの顔の位置を返す
+var can_attack: Callable     # 今噛みに行ってよいか（同時に来るのは1匹だけ）
 var hp := 1
+const WARN_TIME := 0.65     # 噛む前に止まって鳴く（この間に撃ち落とせる）
+var _warn := 0.0
+var _eyes: Array[Node3D] = []
 var _t := 0.0
 var _wait := 0.0
 var _orbit := randf() * TAU
@@ -56,6 +61,7 @@ func _ready() -> void:
 		e.material_override = eye
 		e.position = Vector3(sx * 0.05, 0.04, -0.13)
 		add_child(e)
+		_eyes.append(e)
 	_wait = randf_range(1.5, 3.0)
 
 
@@ -76,7 +82,9 @@ func scatter(from: Vector3) -> void:
 func _process(delta: float) -> void:
 	_t += delta
 	alive_time += delta
-	var flap := sin(_t * 32.0) * 0.9
+	var flap := sin(_t * (60.0 if state == S.WARN else 32.0)) * 0.9
+	for e in _eyes:
+		e.scale = Vector3.ONE * (2.0 if state in [S.WARN, S.BITE] else 1.0)
 	if state == S.DEAD:
 		flap = 0.3
 	for i in _wings.size():
@@ -89,7 +97,17 @@ func _process(delta: float) -> void:
 			var goal := face + Vector3(cos(_orbit) * r, 0.3 + sin(_t * 2.3) * 0.4, sin(_orbit) * r * 0.6 - 0.8)
 			_steer(goal, delta, speed)
 			_wait -= delta
-			if _wait <= 0.0:
+			if _wait <= 0.0 and (not can_attack.is_valid() or can_attack.call()):
+				state = S.WARN
+				_warn = WARN_TIME
+				warned.emit(self)
+		S.WARN:
+			# その場で羽ばたきながらこちらを向く
+			var away := global_position - face
+			away.y = 0.0
+			_steer(face + away.normalized() * 1.8 + Vector3(0, 0.25, 0), delta, speed * 0.6)
+			_warn -= delta
+			if _warn <= 0.0:
 				state = S.BITE
 		S.BITE:
 			_steer(face + Vector3(0, -0.1, -0.35), delta, speed * 1.7)
@@ -113,9 +131,12 @@ func _process(delta: float) -> void:
 			global_position += vel * delta
 			if alive_time > 30.0 or global_position.y > 9.0:
 				queue_free()
-	if state in [S.APPROACH, S.BITE, S.FLEE]:
+	if state in [S.APPROACH, S.WARN, S.BITE, S.FLEE]:
 		global_position += vel * delta
-		if vel.length() > 0.1 and absf(vel.normalized().y) < 0.97:
+		if state == S.WARN:
+			if absf((face - global_position).normalized().y) < 0.97:
+				look_at(face, Vector3.UP)
+		elif vel.length() > 0.1 and absf(vel.normalized().y) < 0.97:
 			look_at(global_position + vel, Vector3.UP)
 
 
